@@ -49,7 +49,7 @@ source_if_exists "$HOME/.bash/private"
 
 # Auto-attach to tmux unless this shell is already inside a multiplexer.
 if command -v tmux &>/dev/null; then
-    if [ -z "${TMUX:-}" ] && [ -z "${YAM_SESSION:-}" ] && [ -z "${REX_SESSION:-}" ]; then
+    if [ -z "${TMUX:-}" ] && [ -z "${YAM_SESSION:-}" ] && [ -z "${REX_BLOCK:-}" ]; then
         tmux attach || tmux new-session
     fi
 fi
