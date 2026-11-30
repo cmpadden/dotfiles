@@ -4,6 +4,7 @@ end
 
 bind("ctrl+a", "pane.send_key", { key = "ctrl+a" })
 bind("r", "client.config.reload")
+bind("[", "pane.copy_mode.enter")
 
 bind("s", "pane.split", { direction = "right" })
 bind("v", "pane.split", { direction = "down" })
