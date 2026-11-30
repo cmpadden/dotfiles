@@ -37,10 +37,15 @@ This short-lived process is intentionally a prototype, not a persistent service.
 ## Hammerspoon integration
 
 Caffeine (Cmd+Ctrl+0) and startup/reload feedback both use the matte canvas HUD
-in `modules/island_hud.lua`, with a shared `hud_position` setting in `init.lua`.
-The top HUD pinches off from the edge on entry and flows back into it on exit.
-Repeated messages update the same capsule. With Reduce Motion, the HUD fades
-in place.
+in `modules/island.lua`, with a shared `hud_position` setting in `init.lua`.
+The top HUD keeps its pill shape as it grows down from a fixed top edge,
+overshoots slightly at about 150 ms, then settles. It collapses along a separate
+290 ms curve. Width and height follow samples from [Apple's 30 fps Face ID demo](https://www.apple.com/newsroom/videos/iphone-14-pro-dynamic-island-face-id/large_2x.mp4),
+scaled to a 200×56-point HUD and played faster for desktop feedback. Top labels
+fade in at their final position. Caffeine toggles keep `Caffeine` fixed and
+crossfade just `Enabled` and `Disabled`. Our pill fades away when idle rather
+than remaining onscreen. The bottom HUD keeps its shorter shell animation.
+With Reduce Motion, the HUD fades in place.
 Neither requires the native toast. The glass helper remains available for
 standalone previews or callers that want either glass layout.
 
@@ -85,7 +90,7 @@ build requirement; it does not depend on macOS 27's corner-resolution APIs.
 ```sh
 make test-glass-geometry
 hs -c 'dofile(hs.configdir .. "/tests/test_glass_toast.lua").run()'
-hs -c 'dofile(hs.configdir .. "/tests/test_island_hud.lua").run()'
+hs -c 'dofile(hs.configdir .. "/tests/test_island.lua").run()'
 xcrun swift-format lint --strict native/*.swift tests/test_glass_geometry.swift
 ```
 

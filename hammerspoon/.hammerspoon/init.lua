@@ -15,7 +15,7 @@ hs.alert.defaultStyle.fadeOutDuration = 2
 require("modules.plugins")
 -- require("modules.alerts")
 local hud_position = "top" -- "top" or "bottom" for caffeine and reload feedback
-local island_hud = require("modules.island_hud")
+local island = require("modules.island")
 require("modules.caffeine").bind(HYPER, "0", { position = hud_position })
 
 local mouse_grid = require("modules.mouse_grid")
@@ -78,7 +78,7 @@ mouse_grid.bind(HYPER, "g")
 -- Clean up overlays without replacing window-state persistence on reload.
 local save_window_state = hs.shutdownCallback
 hs.shutdownCallback = function()
-    island_hud.dismiss()
+    island.dismiss()
     mouse_grid.shutdown()
     require("modules.chooser").shutdown()
     if save_window_state then
@@ -99,4 +99,4 @@ end)
 -- The CLI itself is installed separately, so do not recheck/reinstall it on reload.
 require("hs.ipc")
 
-island_hud.show("Hammerspoon Reloaded", hud_position)
+island.show("Hammerspoon Reloaded", hud_position)
