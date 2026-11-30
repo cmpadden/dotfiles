@@ -6,12 +6,13 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 const HOME_DIR = homedir();
 
+export const MAX_ROW_WIDTH = 120;
+
 const COMMAND_ALIASES: Readonly<Record<string, string>> = {
   rg: "ripgrep",
 };
 
 const SIMPLE_WRAPPERS = new Set([
-  "command",
   "builtin",
   "noglob",
   "nohup",
@@ -26,6 +27,9 @@ const SUBCOMMAND_TOOLS = new Set([
   "pnpm",
   "yarn",
   "bun",
+  "npx",
+  "pnpx",
+  "bunx",
   "cargo",
   "go",
   "docker",
@@ -41,13 +45,236 @@ const SUBCOMMAND_TOOLS = new Set([
   "pre-commit",
   "systemctl",
   "tmux",
+  "jj",
+  "nix",
+  "mise",
+  "direnv",
+  "helm",
+  "terraform",
+  "vercel",
+  "wrangler",
+  "fly",
+  "aws",
+  "gcloud",
+  "az",
+  "stripe",
+  "turbo",
+  "nx",
+  "biome",
+  "ruff",
 ]);
 
-const SHELL_SETUP_BUILTINS = new Set(["set", "export", "unset", "declare", "local", "readonly", "shopt"]);
+/** Flags that consume the following argument before a subcommand. */
+const VALUE_FLAGS_BY_TOOL: Readonly<Record<string, ReadonlySet<string>>> = {
+  git: new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"]),
+  pnpm: new Set(["-F", "--filter", "--filter-prod", "-C", "--dir", "--config", "--workspace-concurrency", "--test-pattern"]),
+  npm: new Set(["--prefix", "-w", "--workspace", "--userconfig"]),
+  yarn: new Set(["--cwd"]),
+  bun: new Set(["--cwd", "--filter", "-c", "--config"]),
+  docker: new Set(["-H", "--host", "--context", "--config", "-l", "--log-level"]),
+  kubectl: new Set(["-n", "--namespace", "--context", "--kubeconfig", "-s", "--server"]),
+  gh: new Set(["-R", "--repo", "--hostname"]),
+  wt: new Set(["-C"]),
+  cargo: new Set(["--manifest-path", "--target-dir", "-Z"]),
+  make: new Set(["-C", "-f", "--file", "--makefile", "-j", "--jobs"]),
+  uv: new Set(["--directory", "--project", "--python", "-p", "--config-file"]),
+  tmux: new Set(["-L", "-S", "-f"]),
+  "pre-commit": new Set(["-c", "--config"]),
+};
+
+/** Wrapper subcommands that delegate to a script or binary name immediately after. */
+const WRAPPER_SUBCOMMANDS: Readonly<Record<string, ReadonlySet<string>>> = {
+  pnpm: new Set(["run", "exec", "dlx"]),
+  npm: new Set(["run", "exec"]),
+  yarn: new Set(["run", "exec"]),
+  bun: new Set(["run", "x"]),
+};
+
+/** First-level resource nouns whose second-level action is part of the command identity. */
+const TWO_LEVEL_SUBCOMMANDS: Readonly<Record<string, ReadonlySet<string>>> = {
+  gh: new Set([
+    "pr",
+    "issue",
+    "run",
+    "workflow",
+    "repo",
+    "release",
+    "auth",
+    "gist",
+    "cache",
+    "label",
+    "secret",
+    "variable",
+    "codespace",
+    "extension",
+    "ruleset",
+    "ssh-key",
+    "gpg-key",
+    "config",
+    "project",
+  ]),
+  docker: new Set([
+    "compose",
+    "container",
+    "image",
+    "network",
+    "volume",
+    "buildx",
+    "context",
+    "system",
+    "manifest",
+    "plugin",
+    "swarm",
+    "service",
+    "stack",
+    "node",
+    "secret",
+    "config",
+  ]),
+  git: new Set(["worktree", "stash", "remote", "submodule"]),
+  kubectl: new Set(["config", "rollout", "auth", "top"]),
+  wt: new Set(["config", "hook", "step"]),
+  go: new Set(["mod", "tool"]),
+  uv: new Set(["run", "pip", "tool", "python", "cache"]),
+  brew: new Set(["services", "tap"]),
+};
+
+const SCRIPT_RUNNERS = new Set([
+  "node",
+  "tsx",
+  "ts-node",
+  "python",
+  "python3",
+  "ruby",
+  "perl",
+  "bash",
+  "sh",
+  "zsh",
+  "vitest",
+  "jest",
+  "pytest",
+  "mocha",
+  "ava",
+]);
+
+const RUNNER_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
+  node: new Set([
+    "-r",
+    "--require",
+    "--import",
+    "--loader",
+    "--conditions",
+    "-C",
+    "--env-file",
+    "--input-type",
+    "--test-name-pattern",
+    "--test-reporter",
+    "--test-reporter-destination",
+  ]),
+  vitest: new Set(["-c", "--config", "-t", "--testNamePattern", "--reporter", "--dir", "--root"]),
+  jest: new Set(["-c", "--config", "-t", "--testNamePattern", "--projects"]),
+  pytest: new Set(["-k", "-m", "-c", "-o", "--rootdir", "--maxfail", "--tb"]),
+};
+
+const SEARCH_COMMANDS = new Set(["ripgrep", "grep"]);
+const SEARCH_VALUE_FLAGS = new Set([
+  "-f",
+  "--file",
+  "-g",
+  "--glob",
+  "--iglob",
+  "-t",
+  "--type",
+  "-T",
+  "--type-not",
+  "-A",
+  "-B",
+  "-C",
+  "--context",
+  "-m",
+  "--max-count",
+  "-M",
+  "--max-columns",
+  "--max-depth",
+  "-j",
+  "--threads",
+  "--color",
+  "--encoding",
+  "--replace",
+  "-r",
+  "--sort",
+  "--sortr",
+  "--engine",
+  "--pre",
+  "--pre-glob",
+]);
+
+const SHELL_SETUP_BUILTINS = new Set([
+  "set",
+  "export",
+  "unset",
+  "declare",
+  "local",
+  "readonly",
+  "shopt",
+  "trap",
+  "umask",
+  "alias",
+  "unalias",
+  "source",
+  ".",
+]);
+
+/** Shell control/formatting plumbing dropped whenever substantive commands exist. */
+const SHELL_PLUMBING_BUILTINS = new Set([
+  "true",
+  "false",
+  ":",
+  "echo",
+  "printf",
+  "[",
+  "[[",
+  "test",
+  "cd",
+  "pushd",
+  "popd",
+  "sleep",
+  "wait",
+  "exit",
+  "return",
+  "break",
+  "continue",
+  "shift",
+]);
+
+/** Temp-file / directory scaffolding dropped in multi-command scripts when substantive commands exist. */
+const SCAFFOLDING_COMMANDS = new Set([
+  "mkdir",
+  "rm",
+  "rmdir",
+  "mktemp",
+  "touch",
+  "cat",
+  "chmod",
+  "cp",
+  "mv",
+  "ln",
+  "pwd",
+]);
+
+/** Upstream pipe feeders whose sole role is feeding stdin into the next stage. */
+const UPSTREAM_PIPE_FEEDERS = new Set(["echo", "printf", "cat", "yes"]);
+
+/** Trailing output-slicing/formatting pipe stages that don't alter command intent. */
+const TRAILING_SLICE_PIPES = new Set(["head", "tail", "wc", "cat", "tee", "less", "more"]);
+
 const SKIP_CLOSING_KEYWORDS = new Set(["then", "do", "done", "fi", "else", "esac", "in"]);
 const PREFIX_KEYWORDS = new Set(["if", "elif", "while", "until"]);
 
 const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const SUBCOMMAND_TOKEN_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:@/-]{0,31}$/;
+const SIMPLE_SUBCOMMAND_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,23}$/;
+const MAX_SUMMARY_ITEMS = 4;
 
 interface ShellWord {
   value: string;
@@ -323,6 +550,28 @@ function extractCommand(words: ShellWord[]): { cmd: string; rest: string[]; isSe
       idx++;
       continue;
     }
+    if (!w.quoted && w.value === "command") {
+      // `command -v`/`-V` queries command lookup; only unwrap execution forms (`command [-p] [--] cmd`)
+      let j = idx + 1;
+      let isLookup = false;
+      while (j < filtered.length && !filtered[j]!.quoted && filtered[j]!.value.startsWith("-")) {
+        const flag = filtered[j]!.value;
+        if (flag === "--") {
+          j++;
+          break;
+        }
+        if (/^-[a-zA-Z]*[vV][a-zA-Z]*$/.test(flag)) {
+          isLookup = true;
+          break;
+        }
+        j++;
+      }
+      if (!isLookup && j < filtered.length) {
+        idx = j;
+        continue;
+      }
+      break;
+    }
     if (!w.quoted && SIMPLE_WRAPPERS.has(w.value)) {
       idx++;
       continue;
@@ -411,64 +660,388 @@ function extractCommand(words: ShellWord[]): { cmd: string; rest: string[]; isSe
   return { cmd, rest, isSetup };
 }
 
-function firstSubcommand(cmd: string, rest: string[]): string | undefined {
-  if (!SUBCOMMAND_TOOLS.has(cmd)) return undefined;
+interface ExtractedCommand {
+  cmd: string;
+  rest: string[];
+  isSetup: boolean;
+}
+
+function formatSubcommandTool(cmd: string, rest: string[]): string {
+  const valueFlags = VALUE_FLAGS_BY_TOOL[cmd];
+  const wrappers = WRAPPER_SUBCOMMANDS[cmd];
+  const twoLevel = TWO_LEVEL_SUBCOMMANDS[cmd];
+
+  let first: string | undefined;
+  let second: string | undefined;
+
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i]!;
     if (arg === "--") break;
-    // Flags that consume the following argument (e.g. git -C dir status)
-    if (cmd === "git" && (arg === "-C" || arg === "-c" || arg === "--git-dir" || arg === "--work-tree")) {
+    if (valueFlags?.has(arg)) {
       i++;
       continue;
     }
     if (arg.startsWith("-")) continue;
-    if (/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,23}$/.test(arg)) {
-      return arg;
+
+    if (!first) {
+      if (wrappers?.has(arg)) {
+        // Peek ahead for the script/binary being run; if none follows, keep the wrapper itself.
+        let foundNext = false;
+        for (let j = i + 1; j < rest.length; j++) {
+          const next = rest[j]!;
+          if (next === "--") break;
+          if (next.startsWith("-")) continue;
+          if (SUBCOMMAND_TOKEN_RE.test(next) && !next.includes("/")) {
+            first = next;
+            foundNext = true;
+          }
+          break;
+        }
+        if (foundNext) break;
+        first = arg;
+        break;
+      }
+
+      if (SIMPLE_SUBCOMMAND_RE.test(arg)) {
+        first = arg;
+        if (!twoLevel?.has(arg)) break;
+        continue;
+      }
+      break;
+    }
+
+    // Second-level action for resource commands (e.g. `gh pr create`, `docker compose up`)
+    if (SIMPLE_SUBCOMMAND_RE.test(arg)) {
+      second = arg;
     }
     break;
+  }
+
+  if (first && second) return `${cmd} ${first} ${second}`;
+  if (first) return `${cmd} ${first}`;
+  return cmd;
+}
+
+function shortenToken(raw: string, maxLen: number): string {
+  const collapsed = raw.replace(/\s+/g, " ").trim();
+  if (collapsed.length <= maxLen) return collapsed;
+  return `${collapsed.slice(0, maxLen - 1)}…`;
+}
+
+function formatScriptRunner(cmd: string, rest: string[]): string {
+  const valueFlags = RUNNER_VALUE_FLAGS[cmd];
+  let hasNodeTest = false;
+  let evalFlag: string | undefined;
+  let pyModule: string | undefined;
+  let scriptArg: string | undefined;
+
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i]!;
+    if (arg === "--") break;
+    if (cmd === "node" && arg === "--test") {
+      hasNodeTest = true;
+      continue;
+    }
+    if (
+      (cmd === "node" && (arg === "-e" || arg === "--eval" || arg === "-p" || arg === "--print")) ||
+      ((cmd === "tsx" || cmd === "ts-node" || cmd === "ruby" || cmd === "perl") && arg === "-e") ||
+      ((cmd === "python" || cmd === "python3" || cmd === "bash" || cmd === "sh" || cmd === "zsh") && arg === "-c")
+    ) {
+      evalFlag = arg.startsWith("--") ? (cmd === "node" ? "-e" : arg) : arg;
+      break;
+    }
+    if ((cmd === "python" || cmd === "python3") && arg === "-m" && i + 1 < rest.length) {
+      pyModule = rest[i + 1]!;
+      break;
+    }
+    if (valueFlags?.has(arg)) {
+      i++;
+      continue;
+    }
+    if (arg.startsWith("-")) continue;
+    // Skip `vitest run <file>` wrapper word when a file follows
+    if (cmd === "vitest" && arg === "run") {
+      continue;
+    }
+    scriptArg = arg;
+    break;
+  }
+
+  if (pyModule) return `${cmd} -m ${shortenToken(pyModule, 20)}`;
+  if (evalFlag) return `${cmd} ${evalFlag}`;
+
+  if (scriptArg) {
+    const cleaned = scriptArg.includes("/") ? basename(scriptArg) : scriptArg;
+    if (cleaned && !cleaned.includes("\n") && !cleaned.startsWith("$")) {
+      const short = shortenToken(cleaned, 48);
+      return hasNodeTest ? `${cmd} --test ${short}` : `${cmd} ${short}`;
+    }
+  }
+  if (hasNodeTest) return `${cmd} --test`;
+  return cmd;
+}
+
+function formatSearchCommand(cmd: string, rest: string[]): string {
+  let pattern: string | undefined;
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i]!;
+    if (arg === "--") {
+      if (i + 1 < rest.length) pattern = rest[i + 1]!;
+      break;
+    }
+    if (arg === "-e" || arg === "--regexp") {
+      if (i + 1 < rest.length) {
+        pattern = rest[i + 1]!;
+        break;
+      }
+      continue;
+    }
+    if (SEARCH_VALUE_FLAGS.has(arg)) {
+      i++;
+      continue;
+    }
+    if (arg.startsWith("-")) continue;
+    pattern = arg;
+    break;
+  }
+
+  if (!pattern) return cmd;
+  const compact = pattern.replace(/\s+/g, " ").trim();
+  if (!compact) return cmd;
+  return `${cmd} /${shortenToken(compact, 20)}/`;
+}
+
+function formatCommandSegment(entry: ExtractedCommand): string {
+  if (SUBCOMMAND_TOOLS.has(entry.cmd)) {
+    return formatSubcommandTool(entry.cmd, entry.rest);
+  }
+  if (SCRIPT_RUNNERS.has(entry.cmd)) {
+    return formatScriptRunner(entry.cmd, entry.rest);
+  }
+  if (SEARCH_COMMANDS.has(entry.cmd)) {
+    return formatSearchCommand(entry.cmd, entry.rest);
+  }
+  return entry.cmd;
+}
+
+function extractGitCDir(entry: ExtractedCommand): string | undefined {
+  if (entry.cmd !== "git") return undefined;
+  for (let i = 0; i < entry.rest.length; i++) {
+    const arg = entry.rest[i]!;
+    if (arg === "--") break;
+    if (arg === "-C" && i + 1 < entry.rest.length) {
+      return entry.rest[i + 1]!;
+    }
+    if (arg === "-c" || arg === "--git-dir" || arg === "--work-tree") {
+      i++;
+      continue;
+    }
+    if (!arg.startsWith("-")) break;
   }
   return undefined;
 }
 
+function formatDirContext(rawDir: string | undefined, cwd: string | undefined): string {
+  if (!rawDir) return "";
+  const trimmed = rawDir.trim();
+  if (!trimmed || trimmed === "-" || trimmed.startsWith("$")) return "";
+
+  const expanded = trimmed === "~"
+    ? HOME_DIR
+    : trimmed.startsWith("~/")
+      ? resolve(HOME_DIR, trimmed.slice(2))
+      : trimmed;
+
+  if (cwd) {
+    const abs = isAbsolute(expanded) ? resolve(expanded) : resolve(cwd, expanded);
+    if (abs === resolve(cwd)) return "";
+    const rel = toPosix(relative(cwd, abs));
+    if (rel && rel !== "." && !rel.startsWith("..") && !isAbsolute(rel)) {
+      const label = rel.length <= 24 ? rel : basename(abs);
+      return label ? `${label}/` : "";
+    }
+    const shortened = toPosix(shortenHome(abs));
+    const label = shortened.length <= 24 ? shortened : basename(abs);
+    return label ? `${label}/` : "";
+  }
+
+  const shortened = toPosix(shortenHome(expanded)).replace(/\/+$/, "");
+  if (!shortened || shortened === ".") return "";
+  const label = shortened.length <= 24 ? shortened : basename(shortened);
+  return label ? `${label}/` : "";
+}
+
+function cleanPipeline(stages: ExtractedCommand[]): ExtractedCommand[] {
+  let cleaned = stages.slice();
+  // Strip upstream pipe feeders (`printf ... | pi`, `cat file | grep ...`) when piped into real stages
+  while (cleaned.length > 1 && UPSTREAM_PIPE_FEEDERS.has(cleaned[0]!.cmd)) {
+    cleaned.shift();
+  }
+  // Strip trailing output-slicing pipes (`... | head`, `... | tail`, `... | wc`)
+  while (cleaned.length > 1 && TRAILING_SLICE_PIPES.has(cleaned[cleaned.length - 1]!.cmd)) {
+    cleaned.pop();
+  }
+  return cleaned;
+}
+
+function pipelineTier(stages: ExtractedCommand[]): 1 | 2 | 3 {
+  if (stages.every((s) => SHELL_PLUMBING_BUILTINS.has(s.cmd))) return 1;
+  if (stages.every((s) => SHELL_PLUMBING_BUILTINS.has(s.cmd) || SCAFFOLDING_COMMANDS.has(s.cmd))) return 2;
+  return 3;
+}
+
+interface SummaryItem {
+  label: string;
+  isPipe: boolean;
+}
+
+function formatSummaryItems(rawLabels: Array<{ label: string; isPipe: boolean }>): string {
+  // 1. Deduplicate identical labels while preserving first-seen order
+  const deduped: SummaryItem[] = [];
+  const seen = new Set<string>();
+  for (const entry of rawLabels) {
+    if (seen.has(entry.label)) continue;
+    seen.add(entry.label);
+    deduped.push({ label: entry.label, isPipe: entry.isPipe });
+  }
+
+  // 2. Merge consecutive subcommands sharing the same subcommand tool
+  //    e.g. `git add`, `git commit`, `git push` -> `git add, commit, push`
+  const merged: string[] = [];
+  let i = 0;
+  while (i < deduped.length) {
+    const cur = deduped[i]!;
+    const curParts = !cur.isPipe ? cur.label.split(" ") : null;
+    if (curParts && curParts.length === 2 && SUBCOMMAND_TOOLS.has(curParts[0]!)) {
+      const tool = curParts[0]!;
+      const subs = [curParts[1]!];
+      let j = i + 1;
+      while (j < deduped.length) {
+        const next = deduped[j]!;
+        const nextParts = !next.isPipe ? next.label.split(" ") : null;
+        if (nextParts && nextParts.length === 2 && nextParts[0] === tool) {
+          subs.push(nextParts[1]!);
+          j++;
+        } else {
+          break;
+        }
+      }
+      if (subs.length > 1) {
+        if (subs.length > MAX_SUMMARY_ITEMS) {
+          merged.push(`${tool} ${subs.slice(0, MAX_SUMMARY_ITEMS).join(", ")} (+${subs.length - MAX_SUMMARY_ITEMS})`);
+        } else {
+          merged.push(`${tool} ${subs.join(", ")}`);
+        }
+        i = j;
+        continue;
+      }
+    }
+
+    merged.push(cur.label);
+    i++;
+  }
+
+  if (merged.length > MAX_SUMMARY_ITEMS) {
+    return `${merged.slice(0, MAX_SUMMARY_ITEMS).join("; ")} (+${merged.length - MAX_SUMMARY_ITEMS})`;
+  }
+  return merged.join("; ");
+}
+
+export interface BashAnalysis {
+  summary: string;
+  context: string;
+}
+
 /**
- * Condense a shell command into ultra-minimal pipeline topology:
- * - Multi-command pipelines: `git; git | head; ls; ripgrep | head`
- * - Single command: `git status`, `make lint`, `ripgrep`
+ * Analyze a shell command into a high-signal summary + optional directory context:
+ * - Leading `cd <dir>` (when it's the sole directory change) moves into `context`
+ * - Shell plumbing (`echo`, `true`, `[`, `cd`, trailing `| head`/`| tail`) and temp scaffolding
+ *   (`rm`, `mkdir`, `cat`) are dropped when substantive commands are present
+ * - Per-segment subcommands, script targets, and search patterns are preserved
+ * - Repeated commands are deduplicated (`opencode ×2`) and consecutive same-tool subcommands merged
  */
-export function summarizeBashCommand(command: string | undefined): string {
-  if (typeof command !== "string" || command.trim() === "") return "...";
+export function analyzeBashCommand(command: string | undefined, cwd?: string): BashAnalysis {
+  if (typeof command !== "string" || command.trim() === "") {
+    return { summary: "...", context: "" };
+  }
 
   const segments = parseShellSegments(command);
-  const rawExtracted: Array<{ sep?: ";" | "|"; cmd: string; rest: string[]; isSetup: boolean }> = [];
+  const rawPipelines: ExtractedCommand[][] = [];
 
   for (const segment of segments) {
     const item = extractCommand(segment.words);
     if (!item) continue;
-    rawExtracted.push({ sep: segment.separatorBefore, cmd: item.cmd, rest: item.rest, isSetup: item.isSetup });
+    if (segment.separatorBefore === "|" && rawPipelines.length > 0) {
+      rawPipelines[rawPipelines.length - 1]!.push(item);
+    } else {
+      rawPipelines.push([item]);
+    }
   }
 
   // Drop shell-setup builtins (`set -e`, `export FOO=1`, ...) when real commands follow
-  const nonSetup = rawExtracted.filter((e) => !e.isSetup);
-  const extracted = nonSetup.length > 0 ? nonSetup : rawExtracted;
+  const nonSetup = rawPipelines.filter((p) => !(p.length === 1 && p[0]!.isSetup));
+  const pipelines = nonSetup.length > 0 ? nonSetup : rawPipelines;
 
-  if (extracted.length === 0) {
+  if (pipelines.length === 0) {
     const singleLine = command.trim().replace(/\s+/g, " ");
-    return singleLine || "...";
+    return { summary: singleLine || "...", context: "" };
   }
 
-  if (extracted.length === 1) {
-    const only = extracted[0]!;
-    const sub = firstSubcommand(only.cmd, only.rest);
-    return sub ? `${only.cmd} ${sub}` : only.cmd;
+  // Extract a single leading `cd <dir>` into `context` when no other `cd` appears later
+  let context = "";
+  let working = pipelines;
+  const cdIndices: number[] = [];
+  for (let i = 0; i < working.length; i++) {
+    const p = working[i]!;
+    if (p.length === 1 && p[0]!.cmd === "cd") {
+      cdIndices.push(i);
+    }
+  }
+  if (cdIndices.length === 1 && cdIndices[0] === 0 && working.length > 1) {
+    const cdTarget = working[0]![0]!.rest.find((a) => !a.startsWith("-"));
+    context = formatDirContext(cdTarget, cwd);
+    working = working.slice(1);
   }
 
-  let out = extracted[0]!.cmd;
-  for (let i = 1; i < extracted.length; i++) {
-    const entry = extracted[i]!;
-    const sepStr = entry.sep === "|" ? " | " : "; ";
-    out += sepStr + entry.cmd;
+  // Clean pipe feeders / trailing slicers within each pipeline
+  const cleaned = working.map(cleanPipeline).filter((p) => p.length > 0);
+
+  // Keep highest-signal tier present (3 = substantive, 2 = fs scaffolding, 1 = shell plumbing)
+  const tiers = cleaned.map(pipelineTier);
+  const maxTier = Math.max(...tiers) as 1 | 2 | 3;
+  const selected = cleaned.filter((_, idx) => tiers[idx] === maxTier);
+
+  // If no `cd` context was found, check if all selected commands share a single `git -C <dir>`
+  if (!context && selected.length > 0) {
+    const gitDirs = new Set<string>();
+    let allHaveGitC = true;
+    for (const pipe of selected) {
+      const dir = extractGitCDir(pipe[0]!);
+      if (!dir) {
+        allHaveGitC = false;
+        break;
+      }
+      gitDirs.add(dir);
+    }
+    if (allHaveGitC && gitDirs.size === 1) {
+      context = formatDirContext([...gitDirs][0], cwd);
+    }
   }
-  return out;
+
+  const formatted = selected.map((pipe) => ({
+    label: pipe.map(formatCommandSegment).join(" | "),
+    isPipe: pipe.length > 1,
+  }));
+
+  return {
+    summary: formatSummaryItems(formatted),
+    context,
+  };
+}
+
+/** Condense a shell command into a high-signal single-line summary. */
+export function summarizeBashCommand(command: string | undefined): string {
+  return analyzeBashCommand(command).summary;
 }
 
 function shortenHome(p: string): string {
@@ -590,10 +1163,11 @@ export function summarizeTool(
 
   if (toolName === "bash" || toolName === "powershell") {
     const cmd = typeof args.command === "string" ? args.command : undefined;
+    const { summary, context } = analyzeBashCommand(cmd, cwd);
     return {
       displayName,
-      summary: summarizeBashCommand(cmd),
-      context: "",
+      summary,
+      context,
     };
   }
 
@@ -716,7 +1290,59 @@ export function summarizeTool(
   return { displayName, summary, context };
 }
 
-/** Self-explanatory compact duration (`0.2s`, `1.4s`, `12s`, `1m05s`). */
+const ANSI_RE = /\x1b\[[0-9;]*[a-zA-Z]|\x1b\][^\x07]*(?:\x07|\x1b\\)/g;
+const EXIT_CODE_LINE_RE = /^(?:Command )?(?:exited|failed)(?: with)?(?: exit)? code (\d+)\.?$/i;
+const ERROR_SIGNAL_RE =
+  /\b(?:error|err|fail(?:ed|ure)?|exception|enoent|eacces|eexist|not found|denied|cannot|invalid|unexpected|assert(?:ion)?|fatal|panic|command not found|syntaxerror|typeerror|referenceerror)\b|[✗✖]/i;
+const LEADING_STATUS_SYMBOL_RE = /^[✖✗✘×❌]+\s*/;
+const STACK_FRAME_RE = /^\s*at\s+/;
+const DECORATIVE_LINE_RE = /^[\s─━═\-_*=.`~]+$/;
+
+/** Extract a concise single-line failure summary from a failed tool result. */
+export function extractErrorPreview(result: AgentToolResult<unknown> | undefined): string {
+  const raw = textFromResult(result);
+  if (!raw) return "";
+
+  const lines = raw
+    .replace(ANSI_RE, "")
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter((l) => l.length > 0);
+
+  if (lines.length === 0) return "";
+
+  let exitCode: string | undefined;
+  let bodyLines = lines;
+  const lastMatch = EXIT_CODE_LINE_RE.exec(lines[lines.length - 1]!);
+  if (lastMatch) {
+    exitCode = lastMatch[1];
+    bodyLines = lines.slice(0, -1);
+  }
+
+  const meaningful = bodyLines.filter((l) => !STACK_FRAME_RE.test(l) && !DECORATIVE_LINE_RE.test(l));
+  const pool = meaningful.length > 0 ? meaningful : bodyLines;
+
+  let detail = "";
+  if (pool.length > 0) {
+    const scanStart = Math.max(0, pool.length - 20);
+    for (let i = pool.length - 1; i >= scanStart; i--) {
+      if (ERROR_SIGNAL_RE.test(pool[i]!)) {
+        detail = pool[i]!;
+        break;
+      }
+    }
+    if (!detail) {
+      detail = !exitCode && pool.length <= 3 ? pool[0]! : pool[pool.length - 1]!;
+    }
+    detail = detail.replace(LEADING_STATUS_SYMBOL_RE, "").trim();
+  }
+
+  if (exitCode && detail) return `exit ${exitCode}: ${detail}`;
+  if (exitCode) return `exit ${exitCode}`;
+  return detail;
+}
+
+/** Self-explanatory compact duration (`0.2s`, `1.4s`, `12s`, `1m05s`), omitting < 0.1s completed calls. */
 export function formatDuration(ms: number | undefined, isPartial = false): string {
   if (ms === undefined || !Number.isFinite(ms) || ms < 0) return "";
   if (isPartial) {
@@ -725,6 +1351,7 @@ export function formatDuration(ms: number | undefined, isPartial = false): strin
     const minutes = Math.floor(totalSeconds / 60);
     return `${minutes}m${String(totalSeconds % 60).padStart(2, "0")}s`;
   }
+  if (ms < 100) return "";
   const seconds = ms / 1000;
   if (seconds < 10) return `${seconds.toFixed(1)}s`;
   const totalSeconds = Math.round(seconds);
@@ -750,6 +1377,7 @@ export interface FormattedRowInput {
 }
 
 export interface GroupLayout {
+  rowWidth: number;
   padLeft: number;
   nameWidth: number;
   contextWidth: number;
@@ -760,9 +1388,11 @@ export interface GroupLayout {
   durationWidth: number;
   rightGap: number;
   rightBlockWidth: number;
+  summaryEndCol: number;
 }
 
 export function computeGroupLayout(rows: readonly FormattedRowInput[], width: number, outputPad: number): GroupLayout {
+  const rowWidth = Math.min(width, MAX_ROW_WIDTH);
   const padLeft = Math.max(1, outputPad);
   const maxName = rows.reduce((max, r) => Math.max(max, Math.min(10, visibleWidth(r.displayName))), 4);
   const nameWidth = Math.max(4, Math.min(10, maxName));
@@ -774,7 +1404,9 @@ export function computeGroupLayout(rows: readonly FormattedRowInput[], width: nu
   const rightBlockWidth = statusWidth + rightGap + durationWidth;
 
   const prefixWidth = padLeft + nameWidth + 2; // pad + name + gutter(2)
-  let remaining = width - prefixWidth - 2 - rightBlockWidth - padLeft;
+  const rightTotalWidth = rightBlockWidth + padLeft;
+  const middleBudget = Math.max(0, rowWidth - prefixWidth - 2 - rightTotalWidth);
+  let remaining = middleBudget;
 
   let addedWidth = 0;
   let removedWidth = 0;
@@ -799,7 +1431,15 @@ export function computeGroupLayout(rows: readonly FormattedRowInput[], width: nu
     contextWidth = Math.min(24, maxCtx, Math.floor(remaining * 0.35));
   }
 
+  const metaWidth =
+    (contextWidth > 0 ? contextWidth : 0) +
+    (diffWidth > 0 ? (contextWidth > 0 ? 2 : 0) + diffWidth : 0);
+  const summaryBudget =
+    metaWidth > 0 && middleBudget > metaWidth + 6 ? middleBudget - metaWidth - 2 : middleBudget;
+  const summaryEndCol = prefixWidth + summaryBudget;
+
   return {
+    rowWidth,
     padLeft,
     nameWidth,
     contextWidth,
@@ -810,6 +1450,7 @@ export function computeGroupLayout(rows: readonly FormattedRowInput[], width: nu
     durationWidth,
     rightGap,
     rightBlockWidth,
+    summaryEndCol,
   };
 }
 
@@ -819,6 +1460,7 @@ export function renderToolRowLine(
   width: number,
   theme: Theme,
 ): string {
+  const renderWidth = Math.min(width, layout.rowWidth);
   const pad = " ".repeat(layout.padLeft);
 
   // Col 1: tool name (left-aligned within nameWidth)
@@ -833,7 +1475,7 @@ export function renderToolRowLine(
       ? theme.fg("error", statusPadded)
       : row.status === "running"
         ? theme.fg("warning", statusPadded)
-        : theme.fg("text", statusPadded);
+        : theme.fg("muted", statusPadded);
 
   const durTrunc = layout.durationWidth > 0
     ? truncateToWidth(theme.fg("muted", row.durationText), layout.durationWidth, "")
@@ -850,7 +1492,7 @@ export function renderToolRowLine(
   const leftPrefixWidth = layout.padLeft + layout.nameWidth + 2;
   const rightTotalWidth = layout.rightBlockWidth + layout.padLeft;
 
-  const middleBudget = Math.max(0, width - leftPrefixWidth - 2 - rightTotalWidth);
+  const middleBudget = Math.max(0, renderWidth - leftPrefixWidth - 2 - rightTotalWidth);
 
   // Build optional right-side metadata columns: [context] [diffStats]
   let metaCols = "";
@@ -893,7 +1535,22 @@ export function renderToolRowLine(
   }
 
   const line = `${leftPrefix}${middle}  ${rightBlock}${pad}`;
-  return truncateToWidth(line, width, "");
+  return truncateToWidth(line, renderWidth, "");
+}
+
+export function renderErrorPreviewLine(
+  preview: string,
+  layout: GroupLayout,
+  width: number,
+  theme: Theme,
+): string {
+  const renderWidth = Math.min(width, layout.rowWidth);
+  const maxEndCol = Math.min(layout.summaryEndCol, Math.max(0, renderWidth - layout.rightBlockWidth - layout.padLeft - 2));
+  const pad = " ".repeat(layout.padLeft);
+  const prefix = `${pad}${theme.fg("borderMuted", "└")} `;
+  const budget = Math.max(0, maxEndCol - visibleWidth(prefix));
+  const msg = truncateToWidth(theme.fg("error", preview), budget, theme.fg("muted", "…"));
+  return truncateToWidth(`${prefix}${msg}`, maxEndCol, "");
 }
 
 export { textFromResult };

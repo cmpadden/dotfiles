@@ -11,8 +11,10 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 export type ToolRenderContext = Parameters<NonNullable<ToolRenderers["renderCall"]>>[2];
 import {
   computeGroupLayout,
+  extractErrorPreview,
   formatDuration,
   type FormattedRowInput,
+  renderErrorPreviewLine,
   renderToolRowLine,
   summarizeTool,
   textFromResult,
@@ -828,6 +830,11 @@ class ToolGroupComponent implements Component {
           this.tracker.invalidateLeader(this.leaderToolCallId),
         );
         lines.push(...body);
+      } else if (row.isError && !row.isPartial) {
+        const preview = extractErrorPreview(row.result);
+        if (preview) {
+          lines.push(renderErrorPreviewLine(preview, layout, width, this.theme));
+        }
       }
       ranges.push({ toolCallId: row.toolCallId, startY, endY: lines.length });
     }
@@ -885,7 +892,29 @@ function createStandaloneResultComponent(
   context: ToolRenderContext,
   baseRenderers: ToolRenderers | undefined,
 ): Component {
-  if (!options.expanded) return EMPTY_COMPONENT;
+  if (!options.expanded) {
+    if (!context.isError || options.isPartial) return EMPTY_COMPONENT;
+    const preview = extractErrorPreview(result);
+    if (!preview) return EMPTY_COMPONENT;
+    return {
+      invalidate: () => {},
+      render(width: number): string[] {
+        const { displayName, summary, context: ctxText, diffStats } = summarizeTool(toolName, context.args, result, context.cwd);
+        const row: FormattedRowInput = {
+          toolName,
+          displayName,
+          summary,
+          context: ctxText,
+          diffStats,
+          status: "failed",
+          durationText: formatDuration(context.durationMs, false),
+          expanded: false,
+        };
+        const layout = computeGroupLayout([row], width, context.outputPad);
+        return [renderErrorPreviewLine(preview, layout, width, theme)];
+      },
+    };
+  }
   return {
     invalidate: () => {},
     render(width: number): string[] {
