@@ -8,7 +8,8 @@ A minimal prompt and status bar for the [Pi coding agent](https://pi.dev).
 - A single-space prefix for historical user messages
 - Full-width status bar showing the working directory, context use, session cost, model, and thinking level
 - Responsive layout with aligned autocomplete and viewport indicators
-- Ultra-minimal single-line grouped tool calls with condensed bash pipelines, aligned context/status/duration columns, and click or `Ctrl+O` inline expansion
+- Rolling single-line tool runs that update in place without scrolling, `Ctrl+O` or click to expand the full command chain, and click-to-expand individual tool output
+- Live intent and activity narration in Pi's working status line derived from model thinking and active tools
 
 ## Local installation
 

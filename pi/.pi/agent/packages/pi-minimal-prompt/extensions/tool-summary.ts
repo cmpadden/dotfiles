@@ -1,12 +1,10 @@
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
-import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
+import type { Theme, ThemeBg, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 const HOME_DIR = homedir();
-
-export const MAX_ROW_WIDTH = 120;
 
 const COMMAND_ALIASES: Readonly<Record<string, string>> = {
   rg: "ripgrep",
@@ -1392,7 +1390,7 @@ export interface GroupLayout {
 }
 
 export function computeGroupLayout(rows: readonly FormattedRowInput[], width: number, outputPad: number): GroupLayout {
-  const rowWidth = Math.min(width, MAX_ROW_WIDTH);
+  const rowWidth = Math.max(1, width);
   const padLeft = Math.max(1, outputPad);
   const maxName = rows.reduce((max, r) => Math.max(max, Math.min(10, visibleWidth(r.displayName))), 4);
   const nameWidth = Math.max(4, Math.min(10, maxName));
@@ -1551,6 +1549,144 @@ export function renderErrorPreviewLine(
   const budget = Math.max(0, maxEndCol - visibleWidth(prefix));
   const msg = truncateToWidth(theme.fg("error", preview), budget, theme.fg("muted", "…"));
   return truncateToWidth(`${prefix}${msg}`, maxEndCol, "");
+}
+
+export interface RunSummaryInput {
+  rows: readonly FormattedRowInput[];
+  expanded: boolean;
+  active: boolean;
+  durationText: string;
+}
+
+function fillBgLine(content: string, width: number, bg: ThemeBg, theme: Theme, bold = false): string {
+  const truncated = truncateToWidth(content, width, "");
+  const padRight = " ".repeat(Math.max(0, width - visibleWidth(truncated)));
+  const bgAnsi = typeof theme.getBgAnsi === "function" ? theme.getBgAnsi(bg) : "";
+  const boldAnsi = bold ? "\x1b[1m" : "";
+  const resetRestore = bgAnsi || boldAnsi ? `\x1b[0m${bgAnsi}${boldAnsi}` : "";
+  const reapplied = resetRestore ? truncated.replace(/\x1b\[0m/g, resetRestore) : truncated;
+  const styled = bold ? theme.bold(reapplied + padRight) : reapplied + padRight;
+  return theme.bg(bg, styled);
+}
+
+/**
+ * Render a full-width, subtly filled single-line summary for a multi-tool run (Level 0)
+ * or its collapsible header when expanded into the full command chain (Level 1).
+ */
+export function renderRunSummaryLine(
+  input: RunSummaryInput,
+  width: number,
+  outputPad: number,
+  theme: Theme,
+): string {
+  const { rows, expanded, active, durationText } = input;
+  const renderWidth = Math.max(1, width);
+  const padLeft = Math.max(1, outputPad);
+  const pad = " ".repeat(padLeft);
+
+  const runningRows = rows.filter((r) => r.status === "running");
+  const failedCount = rows.filter((r) => r.status === "failed").length;
+  const lastRow = rows[rows.length - 1];
+
+  const runStatus: ToolRowStatus =
+    runningRows.length > 0 ? "running" : lastRow?.status === "failed" ? "failed" : "done";
+
+  const rightParts: string[] = [];
+
+  // Rolling live view while collapsed and run is still active
+  if (!expanded && active && lastRow) {
+    const spotlight = runningRows[runningRows.length - 1] ?? lastRow;
+    const styledStatus =
+      runStatus === "running"
+        ? theme.fg("warning", "running")
+        : runStatus === "failed"
+          ? theme.fg("error", "failed")
+          : "";
+    if (styledStatus) rightParts.push(styledStatus);
+    if (durationText) rightParts.push(theme.fg("muted", truncateToWidth(durationText, 7, "")));
+
+    const rightBlock = rightParts.join("  ");
+    const rightWidth = visibleWidth(rightBlock);
+
+    const prefix = `${pad}${theme.fg("text", String(rows.length))} `;
+    const prefixWidth = visibleWidth(prefix);
+    const middleBudget = Math.max(0, renderWidth - prefixWidth - (rightWidth > 0 ? rightWidth + 2 : 0) - padLeft);
+
+    let ctxCol = "";
+    let ctxWidth = 0;
+    if (spotlight.context && middleBudget >= 32) {
+      ctxWidth = Math.min(24, visibleWidth(spotlight.context), Math.floor(middleBudget * 0.32));
+      ctxCol = truncateToWidth(theme.fg("muted", spotlight.context), ctxWidth, theme.fg("muted", "…"));
+      ctxWidth = visibleWidth(ctxCol);
+    }
+
+    const extraRunning =
+      runningRows.length > 1 ? ` ${theme.fg("muted", `(+${runningRows.length - 1} running)`)}` : "";
+    const failBadge =
+      failedCount > 0 ? ` ${theme.fg("error", `· ${failedCount} failed`)}` : "";
+    const styledTool = theme.fg(toolNameColor(spotlight.toolName), spotlight.displayName);
+    const bodyRaw = `${styledTool} ${theme.fg("text", spotlight.summary)}${extraRunning}${failBadge}`;
+
+    let middle = "";
+    if (ctxWidth > 0 && middleBudget > ctxWidth + 8) {
+      const bodyBudget = middleBudget - ctxWidth - 2;
+      const bodyText = truncateToWidth(bodyRaw, bodyBudget, theme.fg("muted", "…"));
+      const bodyPad = " ".repeat(Math.max(0, bodyBudget - visibleWidth(bodyText)));
+      middle = `${bodyText}${bodyPad}  ${ctxCol}`;
+    } else {
+      const bodyText = truncateToWidth(bodyRaw, middleBudget, theme.fg("muted", "…"));
+      const bodyPad = " ".repeat(Math.max(0, middleBudget - visibleWidth(bodyText)));
+      middle = `${bodyText}${bodyPad}`;
+    }
+
+    const line = rightWidth > 0 ? `${prefix}${middle}  ${rightBlock}${pad}` : `${prefix}${middle}${pad}`;
+    return fillBgLine(line, renderWidth, "toolPendingBg", theme, true);
+  }
+
+  // Folded completed summary OR expanded chain header
+  const counts = new Map<string, number>();
+  let totalAdded = 0;
+  let totalRemoved = 0;
+  for (const r of rows) {
+    counts.set(r.displayName, (counts.get(r.displayName) ?? 0) + 1);
+    if (r.diffStats) {
+      totalAdded += r.diffStats.added;
+      totalRemoved += r.diffStats.removed;
+    }
+  }
+  const entries = [...counts.entries()];
+  const shown = entries.slice(0, MAX_SUMMARY_ITEMS).map(([name, n]) => `${n} ${name}`);
+  if (entries.length > MAX_SUMMARY_ITEMS) {
+    shown.push(`(+${entries.length - MAX_SUMMARY_ITEMS})`);
+  }
+  const breakdown = shown.join(", ");
+
+  if (totalAdded > 0 || totalRemoved > 0) {
+    rightParts.push(`${theme.fg("toolDiffAdded", `+${totalAdded}`)} ${theme.fg("toolDiffRemoved", `-${totalRemoved}`)}`);
+  }
+  if (runStatus === "running") {
+    rightParts.push(theme.fg("warning", "running"));
+  } else if (runStatus === "failed") {
+    rightParts.push(theme.fg("error", "failed"));
+  }
+  if (durationText) {
+    rightParts.push(theme.fg("muted", truncateToWidth(durationText, 7, "")));
+  }
+
+  const rightBlock = rightParts.join("  ");
+  const rightWidth = visibleWidth(rightBlock);
+
+  const prefix = `${pad}${theme.fg("text", `${rows.length} steps`)}  `;
+  const prefixWidth = visibleWidth(prefix);
+  const middleBudget = Math.max(0, renderWidth - prefixWidth - (rightWidth > 0 ? rightWidth + 2 : 0) - padLeft);
+
+  const failBadge = failedCount > 0 ? ` ${theme.fg("error", `· ${failedCount} failed`)}` : "";
+  const bodyRaw = `${theme.fg("text", breakdown)}${failBadge}`;
+  const bodyText = truncateToWidth(bodyRaw, middleBudget, theme.fg("muted", "…"));
+  const bodyPad = " ".repeat(Math.max(0, middleBudget - visibleWidth(bodyText)));
+
+  const line = rightWidth > 0 ? `${prefix}${bodyText}${bodyPad}  ${rightBlock}${pad}` : `${prefix}${bodyText}${bodyPad}${pad}`;
+  return fillBgLine(line, renderWidth, "toolPendingBg", theme, true);
 }
 
 export { textFromResult };

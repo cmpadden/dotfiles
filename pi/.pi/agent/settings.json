@@ -9,7 +9,7 @@
     "./packages/pi-remote"
   ],
   "defaultThinkingLevel": "medium",
-  "theme": "system",
+  "theme": "catppuccin-latte/dracula-plus",
   "hideThinkingBlock": true,
   "treeFilterMode": "no-tools",
   "outputPad": 0,

@@ -118,6 +118,14 @@ class StatusEditor extends CustomEditor {
       costLabel,
     ].filter(Boolean).join(delimiter);
     const status = alignStatus(` ${leftLabel}`, `${rightLabel} `, width);
+    const filledStatus = status.replace(
+      /\x1b\[0m/g,
+      `\x1b[0m${theme.getBgAnsi("toolPendingBg")}`,
+    );
+    const statusLine = theme.bg(
+      "toolPendingBg",
+      filledStatus + " ".repeat(Math.max(0, width - visibleWidth(status))),
+    );
 
     const promptLines = base.slice(1, bottom).map((line) => {
       const promptLine = truncateToWidth(line, width, "");
@@ -137,8 +145,7 @@ class StatusEditor extends CustomEditor {
     const promptSpacer = theme.bg("userMessageBg", " ".repeat(width));
 
     return [
-      // Keep the status bar on the terminal's current background.
-      `\x1b[49m${status}`,
+      statusLine,
       promptSpacer,
       ...promptLines,
       ...autocompleteLines,

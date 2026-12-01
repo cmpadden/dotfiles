@@ -15,11 +15,13 @@ import {
   formatDuration,
   type FormattedRowInput,
   renderErrorPreviewLine,
+  renderRunSummaryLine,
   renderToolRowLine,
   summarizeTool,
   textFromResult,
   type ToolRowStatus,
 } from "./tool-summary.ts";
+import { WorkingStatusTracker } from "./working-status.ts";
 
 interface ToolRowState {
   toolCallId: string;
@@ -36,6 +38,7 @@ interface ToolRowState {
   endedAt?: number;
   lastGlobalExpanded: boolean;
   localExpanded: boolean;
+  manuallyToggled: boolean;
   cwd: string;
   outputPad: number;
   showImages: boolean;
@@ -54,6 +57,10 @@ interface ToolRun {
   id: string;
   memberIds: string[];
   closed: boolean;
+  expanded: boolean;
+  lastGlobalExpanded: boolean;
+  startedAt?: number;
+  endedAt?: number;
 }
 
 const EMPTY_COMPONENT: Component = {
@@ -120,6 +127,24 @@ function rowDurationMs(row: ToolRowState): number | undefined {
     return Math.max(0, end - row.startedAt);
   }
   return undefined;
+}
+
+function runDurationMs(run: ToolRun, members: readonly ToolRowState[]): number | undefined {
+  const anyRunning = members.some((m) => m.isPartial);
+  if (run.startedAt !== undefined) {
+    const end = anyRunning ? Date.now() : (run.endedAt ?? Date.now());
+    return Math.max(0, end - run.startedAt);
+  }
+  let sum = 0;
+  let hasAny = false;
+  for (const m of members) {
+    const d = rowDurationMs(m);
+    if (d !== undefined) {
+      sum += d;
+      hasAny = true;
+    }
+  }
+  return hasAny ? sum : undefined;
 }
 
 function rowStatus(row: ToolRowState): ToolRowStatus {
@@ -271,11 +296,13 @@ export class ToolRunTracker {
     this.activeRunId = undefined;
   }
 
-  private createRun(): ToolRun {
+  private createRun(expanded = false): ToolRun {
     const run: ToolRun = {
       id: `run-${this.nextRunSeq++}`,
       memberIds: [],
       closed: false,
+      expanded,
+      lastGlobalExpanded: expanded,
     };
     this.runs.set(run.id, run);
     this.activeRunId = run.id;
@@ -285,8 +312,14 @@ export class ToolRunTracker {
   closeActiveRun(): void {
     if (!this.activeRunId) return;
     const run = this.runs.get(this.activeRunId);
-    if (run) run.closed = true;
     this.activeRunId = undefined;
+    if (run && !run.closed) {
+      run.closed = true;
+      if (run.startedAt !== undefined && run.endedAt === undefined) {
+        run.endedAt = Date.now();
+      }
+      this.invalidateLeaderOfRun(run);
+    }
   }
 
   private getOrOpenActiveRun(): ToolRun {
@@ -305,7 +338,14 @@ export class ToolRunTracker {
     }
     const run = this.getOrOpenActiveRun();
     if (!run.memberIds.includes(toolCallId)) {
+      const prevLen = run.memberIds.length;
       run.memberIds.push(toolCallId);
+      if (prevLen === 1) {
+        const firstRow = this.rows.get(run.memberIds[0]!);
+        if (firstRow && firstRow.localExpanded && !firstRow.manuallyToggled) {
+          firstRow.localExpanded = false;
+        }
+      }
     }
     if (existingRow) {
       existingRow.runId = run.id;
@@ -333,6 +373,8 @@ export class ToolRunTracker {
       id: `run-${this.nextRunSeq++}`,
       memberIds: afterIds,
       closed: false,
+      expanded: run.expanded,
+      lastGlobalExpanded: run.lastGlobalExpanded,
     };
     this.runs.set(nextRun.id, nextRun);
     if (this.activeRunId === run.id) {
@@ -381,6 +423,8 @@ export class ToolRunTracker {
       id: `run-${this.nextRunSeq++}`,
       memberIds: [toolCallId],
       closed: true,
+      expanded: run.expanded,
+      lastGlobalExpanded: run.lastGlobalExpanded,
     };
     this.runs.set(soloRun.id, soloRun);
     const soloRow = this.rows.get(toolCallId);
@@ -392,6 +436,8 @@ export class ToolRunTracker {
         id: `run-${this.nextRunSeq++}`,
         memberIds: afterIds,
         closed: wasClosed,
+        expanded: run.expanded,
+        lastGlobalExpanded: run.lastGlobalExpanded,
       };
       this.runs.set(tailRun.id, tailRun);
       for (const id of afterIds) {
@@ -495,6 +541,9 @@ export class ToolRunTracker {
         }
       }
     }
+
+    // Restored historical runs are already finished; close them so they show completed summaries.
+    this.closeActiveRun();
 
     // Re-render any components that rendered before session_start fired (e.g. renderBeforeBind)
     for (const inv of previousInvalidators) {
@@ -629,7 +678,8 @@ export class ToolRunTracker {
         hasImage: false,
         durationMs: context.durationMs,
         lastGlobalExpanded: context.expanded,
-        localExpanded: context.expanded,
+        localExpanded: false,
+        manuallyToggled: false,
         cwd: context.cwd,
         outputPad: context.outputPad,
         showImages: context.showImages,
@@ -659,13 +709,9 @@ export class ToolRunTracker {
       if (context.durationMs !== undefined) {
         row.durationMs = context.durationMs;
       }
-      if (context.expanded !== row.lastGlobalExpanded) {
-        row.lastGlobalExpanded = context.expanded;
-        row.localExpanded = context.expanded;
-      }
     }
 
-    if (row.executionStarted && row.startedAt === undefined) {
+    if (row.executionStarted && row.isPartial && row.startedAt === undefined) {
       row.startedAt = Date.now();
     }
     if (!row.isPartial && row.startedAt !== undefined && row.endedAt === undefined) {
@@ -680,13 +726,51 @@ export class ToolRunTracker {
       } else {
         const run = this.getOrOpenActiveRun();
         if (!run.memberIds.includes(row.toolCallId)) {
+          const prevLen = run.memberIds.length;
           run.memberIds.push(row.toolCallId);
+          if (prevLen === 1) {
+            const firstRow = this.rows.get(run.memberIds[0]!);
+            if (firstRow && firstRow.localExpanded && !firstRow.manuallyToggled) {
+              firstRow.localExpanded = false;
+            }
+          }
         }
         row.runId = run.id;
       }
     }
 
     const run = this.runs.get(row.runId)!;
+    if (row.executionStarted && row.isPartial) {
+      if (run.startedAt === undefined) {
+        run.startedAt = row.startedAt ?? Date.now();
+      }
+      run.endedAt = undefined;
+    }
+
+    // Apply global Ctrl+O expand/collapse transitions:
+    // - Multi-tool runs toggle Level 0 (1-line rolling/folded) <-> Level 1 (full command chain)
+    // - Single-tool runs toggle directly to/from Level 2 (full command & output)
+    if (context.expanded !== run.lastGlobalExpanded) {
+      run.lastGlobalExpanded = context.expanded;
+      run.expanded = context.expanded;
+      if (run.memberIds.length === 1) {
+        row.localExpanded = context.expanded;
+        row.manuallyToggled = false;
+      } else {
+        for (const id of run.memberIds) {
+          const m = this.rows.get(id);
+          if (m) {
+            m.localExpanded = false;
+            m.manuallyToggled = false;
+          }
+        }
+      }
+    } else if (run.memberIds.length === 1 && context.expanded !== row.lastGlobalExpanded) {
+      row.localExpanded = context.expanded;
+      row.manuallyToggled = false;
+    }
+    row.lastGlobalExpanded = context.expanded;
+
     const isLeader = run.memberIds[0] === row.toolCallId;
     this.syncTimer();
     return { row, run, isLeader };
@@ -741,6 +825,12 @@ export class ToolRunTracker {
     if (!options.isPartial && row.startedAt !== undefined && row.endedAt === undefined) {
       row.endedAt = Date.now();
     }
+    if (!options.isPartial && run.startedAt !== undefined) {
+      const anyStillRunning = run.memberIds.some((id) => this.rows.get(id)?.isPartial);
+      if (!anyStillRunning) {
+        run.endedAt = Date.now();
+      }
+    }
 
     const imagePresent = context.showImages && hasImageBlock(result);
     if (imagePresent && !row.hasImage) {
@@ -759,23 +849,42 @@ export class ToolRunTracker {
     return EMPTY_COMPONENT;
   }
 
-  getLeaderMembers(leaderToolCallId: string): ToolRowState[] {
+  getLeaderRun(leaderToolCallId: string): { run: ToolRun; members: ToolRowState[] } | undefined {
     const row = this.rows.get(leaderToolCallId);
-    if (!row?.runId) return [];
+    if (!row?.runId) return undefined;
     const run = this.runs.get(row.runId);
-    if (!run || run.memberIds[0] !== leaderToolCallId) return [];
+    if (!run || run.memberIds[0] !== leaderToolCallId) return undefined;
     const members: ToolRowState[] = [];
     for (const id of run.memberIds) {
       const member = this.rows.get(id);
       if (member) members.push(member);
     }
-    return members;
+    if (members.length === 0) return undefined;
+    return { run, members };
+  }
+
+  toggleRunExpanded(leaderToolCallId: string): void {
+    const row = this.rows.get(leaderToolCallId);
+    const run = row?.runId ? this.runs.get(row.runId) : undefined;
+    if (!run) return;
+    run.expanded = !run.expanded;
+    if (!run.expanded) {
+      for (const id of run.memberIds) {
+        const m = this.rows.get(id);
+        if (m) {
+          m.localExpanded = false;
+          m.manuallyToggled = false;
+        }
+      }
+    }
+    this.invalidateLeaderOfRun(run);
   }
 
   toggleRowExpanded(toolCallId: string): void {
     const row = this.rows.get(toolCallId);
     if (!row) return;
     row.localExpanded = !row.localExpanded;
+    row.manuallyToggled = true;
     const run = row.runId ? this.runs.get(row.runId) : undefined;
     this.invalidateLeaderOfRun(run);
   }
@@ -787,11 +896,15 @@ export class ToolRunTracker {
   }
 }
 
+type ClickRange =
+  | { kind: "runHeader"; startY: number; endY: number }
+  | { kind: "row"; toolCallId: string; startY: number; endY: number };
+
 class ToolGroupComponent implements Component {
   readonly leaderToolCallId: string;
   private readonly tracker: ToolRunTracker;
   private theme: Theme;
-  private rowRanges: Array<{ toolCallId: string; startY: number; endY: number }> = [];
+  private rowRanges: ClickRange[] = [];
 
   constructor(leaderToolCallId: string, tracker: ToolRunTracker, theme: Theme) {
     this.leaderToolCallId = leaderToolCallId;
@@ -808,18 +921,76 @@ class ToolGroupComponent implements Component {
   }
 
   render(width: number): string[] {
-    const members = this.tracker.getLeaderMembers(this.leaderToolCallId);
-    if (members.length === 0) {
+    const state = this.tracker.getLeaderRun(this.leaderToolCallId);
+    if (!state) {
       this.rowRanges = [];
       return [];
     }
 
+    const { run, members } = state;
     const formatted = members.map(toFormattedRow);
     const outputPad = members[0]!.outputPad;
-    const layout = computeGroupLayout(formatted, width, outputPad);
 
+    // Single-tool run: render directly as a 1-line tool row (plus inline error preview once closed)
+    if (members.length === 1) {
+      const row = members[0]!;
+      const layout = computeGroupLayout(formatted, width, outputPad);
+      const lines: string[] = [renderToolRowLine(formatted[0]!, layout, width, this.theme)];
+      if (row.localExpanded) {
+        lines.push(
+          ...renderExpandedBody(row, width, this.theme, () =>
+            this.tracker.invalidateLeader(this.leaderToolCallId),
+          ),
+        );
+      } else if (row.isError && !row.isPartial && run.closed) {
+        const preview = extractErrorPreview(row.result);
+        if (preview) {
+          lines.push(renderErrorPreviewLine(preview, layout, width, this.theme));
+        }
+      }
+      this.rowRanges = [{ kind: "row", toolCallId: row.toolCallId, startY: 0, endY: lines.length }];
+      return lines;
+    }
+
+    const anyRunning = members.some((m) => m.isPartial);
+    const runDurText = formatDuration(runDurationMs(run, members), anyRunning);
+
+    // Multi-tool run, Level 0 (folded): strictly 1 rolling/summary line in place
+    if (!run.expanded) {
+      const summaryLine = renderRunSummaryLine(
+        {
+          rows: formatted,
+          expanded: false,
+          active: !run.closed,
+          durationText: runDurText,
+        },
+        width,
+        outputPad,
+        this.theme,
+      );
+      this.rowRanges = [{ kind: "runHeader", startY: 0, endY: 1 }];
+      return [summaryLine];
+    }
+
+    // Multi-tool run, Level 1 (expanded chain): collapsible header + full command chain
+    const layout = computeGroupLayout(formatted, width, outputPad);
     const lines: string[] = [];
-    const ranges: Array<{ toolCallId: string; startY: number; endY: number }> = [];
+    const ranges: ClickRange[] = [];
+
+    lines.push(
+      renderRunSummaryLine(
+        {
+          rows: formatted,
+          expanded: true,
+          active: !run.closed,
+          durationText: runDurText,
+        },
+        width,
+        outputPad,
+        this.theme,
+      ),
+    );
+    ranges.push({ kind: "runHeader", startY: 0, endY: 1 });
 
     for (let i = 0; i < members.length; i++) {
       const row = members[i]!;
@@ -836,7 +1007,7 @@ class ToolGroupComponent implements Component {
           lines.push(renderErrorPreviewLine(preview, layout, width, this.theme));
         }
       }
-      ranges.push({ toolCallId: row.toolCallId, startY, endY: lines.length });
+      ranges.push({ kind: "row", toolCallId: row.toolCallId, startY, endY: lines.length });
     }
 
     this.rowRanges = ranges;
@@ -847,7 +1018,11 @@ class ToolGroupComponent implements Component {
     if (event.type !== "click" || event.button !== "left") return undefined;
     for (const range of this.rowRanges) {
       if (event.y >= range.startY && event.y < range.endY) {
-        this.tracker.toggleRowExpanded(range.toolCallId);
+        if (range.kind === "runHeader") {
+          this.tracker.toggleRunExpanded(this.leaderToolCallId);
+        } else {
+          this.tracker.toggleRowExpanded(range.toolCallId);
+        }
         return { handled: true };
       }
     }
@@ -931,6 +1106,7 @@ function createStandaloneResultComponent(
         durationMs: context.durationMs,
         lastGlobalExpanded: true,
         localExpanded: true,
+        manuallyToggled: false,
         cwd: context.cwd,
         outputPad: context.outputPad,
         showImages: context.showImages,
@@ -946,8 +1122,22 @@ function createStandaloneResultComponent(
 
 export default function (pi: ExtensionAPI) {
   const tracker = new ToolRunTracker();
+  const workingStatus = new WorkingStatusTracker();
   let lastTuiCtx: ExtensionContext | undefined;
   let pendingResync = false;
+
+  const syncWorkingMessage = (ctx: ExtensionContext | undefined): void => {
+    if (!ctx || ctx.mode !== "tui") return;
+    workingStatus.sync((msg) => ctx.ui.setWorkingMessage(msg));
+  };
+
+  const clearWorkingMessage = (ctx: ExtensionContext | undefined): void => {
+    if (!ctx || ctx.mode !== "tui") {
+      workingStatus.reset();
+      return;
+    }
+    workingStatus.clear((msg) => ctx.ui.setWorkingMessage(msg));
+  };
 
   const readHideThinking = (): boolean => {
     try {
@@ -985,10 +1175,12 @@ export default function (pi: ExtensionAPI) {
     // Suppress the "Thinking..." placeholder when thinking blocks are hidden so
     // tool-only assistant turns emit zero lines between folded tool rows.
     ctx.ui.setHiddenThinkingLabel("");
+    clearWorkingMessage(ctx);
     syncBranch(ctx);
   });
 
   pi.on("session_tree", (_event, ctx) => {
+    clearWorkingMessage(ctx);
     syncBranch(ctx);
   });
 
@@ -997,21 +1189,49 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("session_shutdown", () => {
+    clearWorkingMessage(lastTuiCtx);
     lastTuiCtx = undefined;
     tracker.dispose();
   });
 
-  pi.on("message_start", (event) => {
-    checkThinkingVisibilityChange();
-    tracker.onMessageStart(event.message as { role?: string; content?: unknown; stopReason?: string });
+  pi.on("agent_start", (_event, ctx) => {
+    workingStatus.onAgentStart(ctx.cwd);
+    syncWorkingMessage(ctx);
   });
 
-  pi.on("message_update", (event) => {
+  pi.on("agent_end", (_event, ctx) => {
+    tracker.closeActiveRun();
+    clearWorkingMessage(ctx);
+  });
+
+  pi.on("message_start", (event) => {
+    checkThinkingVisibilityChange();
+    const msg = event.message as { role?: string; content?: unknown; stopReason?: string };
+    workingStatus.onMessageStart(msg.role);
+    tracker.onMessageStart(msg);
+  });
+
+  pi.on("message_update", (event, ctx) => {
+    workingStatus.onAssistantEvent(
+      event.assistantMessageEvent as { type?: string; delta?: string } | undefined,
+      ctx.cwd,
+    );
+    syncWorkingMessage(ctx);
     tracker.onMessageUpdate(event.message as { role?: string; content?: unknown; stopReason?: string });
   });
 
   pi.on("message_end", (event) => {
     tracker.onMessageEnd(event.message as { role?: string; content?: unknown; stopReason?: string });
+  });
+
+  pi.on("tool_execution_start", (event, ctx) => {
+    workingStatus.onToolStart(event.toolCallId, event.toolName, event.args, ctx.cwd);
+    syncWorkingMessage(ctx);
+  });
+
+  pi.on("tool_execution_end", (event, ctx) => {
+    workingStatus.onToolEnd(event.toolCallId);
+    syncWorkingMessage(ctx);
   });
 
   pi.registerToolRenderer((toolName, next) => {
