@@ -1558,15 +1558,12 @@ export interface RunSummaryInput {
   durationText: string;
 }
 
-function fillBgLine(content: string, width: number, bg: ThemeBg, theme: Theme, bold = false): string {
+function fillBgLine(content: string, width: number, bg: ThemeBg, theme: Theme): string {
   const truncated = truncateToWidth(content, width, "");
   const padRight = " ".repeat(Math.max(0, width - visibleWidth(truncated)));
   const bgAnsi = typeof theme.getBgAnsi === "function" ? theme.getBgAnsi(bg) : "";
-  const boldAnsi = bold ? "\x1b[1m" : "";
-  const resetRestore = bgAnsi || boldAnsi ? `\x1b[0m${bgAnsi}${boldAnsi}` : "";
-  const reapplied = resetRestore ? truncated.replace(/\x1b\[0m/g, resetRestore) : truncated;
-  const styled = bold ? theme.bold(reapplied + padRight) : reapplied + padRight;
-  return theme.bg(bg, styled);
+  const reapplied = bgAnsi ? truncated.replace(/\x1b\[0m/g, `\x1b[0m${bgAnsi}`) : truncated;
+  return theme.bg(bg, reapplied + padRight);
 }
 
 /**
@@ -1640,7 +1637,7 @@ export function renderRunSummaryLine(
     }
 
     const line = rightWidth > 0 ? `${prefix}${middle}  ${rightBlock}${pad}` : `${prefix}${middle}${pad}`;
-    return fillBgLine(line, renderWidth, "toolPendingBg", theme, true);
+    return fillBgLine(line, renderWidth, "toolPendingBg", theme);
   }
 
   // Folded completed summary OR expanded chain header
@@ -1686,7 +1683,7 @@ export function renderRunSummaryLine(
   const bodyPad = " ".repeat(Math.max(0, middleBudget - visibleWidth(bodyText)));
 
   const line = rightWidth > 0 ? `${prefix}${bodyText}${bodyPad}  ${rightBlock}${pad}` : `${prefix}${bodyText}${bodyPad}${pad}`;
-  return fillBgLine(line, renderWidth, "toolPendingBg", theme, true);
+  return fillBgLine(line, renderWidth, "toolPendingBg", theme);
 }
 
 export { textFromResult };

@@ -81,20 +81,21 @@ prompt_leading_padding() {
     [[ -z "$VIRTUAL_ENV" || -z "$DIRENV_DIR" ]] && printf ' '
 }
 
-# Match Ghostty's system appearance with a subtly filled context strip.
+# Match Pi's status line and Ghostty's system appearance (Catppuccin Latte / Dracula+).
 # macOS leaves AppleInterfaceStyle unset in light mode. Check once per prompt;
-# other platforms retain the dark background without querying the terminal.
-prompt_background() {
+# other platforms retain the dark palette without querying the terminal.
+prompt_refresh_theme() {
     if [[ "$OSTYPE" == darwin* ]] && [[ "$(defaults read -g AppleInterfaceStyle 2>/dev/null)" != Dark ]]; then
-        printf '\e[48;2;230;233;239m' # Catppuccin Latte mantle (#e6e9ef)
+        _PROMPT_BG=$'\e[48;2;220;224;232m'       # Catppuccin Latte crust (#dce0e8)
+        _PROMPT_GIT_STYLE=$'\e[38;2;30;102;245m' # Catppuccin Latte blue (#1e66f5)
     else
-        printf '\e[48;2;40;42;54m' # Dracula gray (#282a36)
+        _PROMPT_BG=$'\e[48;2;40;40;50m'           # Dracula+ toolPending (#282832)
+        _PROMPT_GIT_STYLE=$'\e[38;2;164;255;255m' # Dracula+ brightCyan (#a4ffff)
     fi
 }
 
 # Foreground colors still follow the terminal's current palette.
 VENV_STYLE="\e[31m"  # red
-GIT_STYLE="\e[36m"   # cyan
 PATH_STYLE="\e[39m"  # default foreground
 PROMPT_FG="\e[1;39m" # bold default foreground
 RESET="\e[0m"
@@ -105,11 +106,17 @@ if [ "$CONF_SHOW_HR" = true ]; then
     PROMPT_COMMAND='printf "\033[0;38;50;48;47%*s\033[0m\n" "${COLUMNS:-$(tput cols)}" "" | tr " " "─"'
 fi
 
+prompt_refresh_theme
+case ";${PROMPT_COMMAND:-};" in
+*";prompt_refresh_theme;"*) ;;
+*) PROMPT_COMMAND="prompt_refresh_theme${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;
+esac
+
 # Variables must be outside single quotes so their escape sequences expand while
-# the command substitutions remain dynamic for every prompt.
-PS1='\[$(prompt_background)'"${PATH_STYLE}"'\]$(prompt_leading_padding)'
+# the theme variables and command substitutions stay dynamic for every prompt.
+PS1='\[${_PROMPT_BG}'"${PATH_STYLE}"'\]$(prompt_leading_padding)'
 PS1+='\['"${VENV_STYLE}"'\]$(prompt_venv)'
-PS1+='\['"${GIT_STYLE}"'\]$(prompt_git_branch)'
+PS1+='\[${_PROMPT_GIT_STYLE}\]$(prompt_git_branch)'
 PS1+='\['"${PATH_STYLE}"'\]\w\[\e[K\]'
 PS1+='\['"${RESET}"'\]'
 PS1+='\n\['"${PROMPT_FG}"'\] λ \['"${RESET}"'\]'
