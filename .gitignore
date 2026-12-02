@@ -33,6 +33,7 @@ pi/.pi/agent/bin/
 pi/.pi/agent/install/
 pi/.pi/agent/auth.json
 pi/.pi/agent/models-store.json
+pi/.pi/agent/crashes.json
 pi/.pi/agent/pi-crash.log
 pi/.pi/agent/run-history.jsonl
 pi/.pi/agent/skills/private-*
