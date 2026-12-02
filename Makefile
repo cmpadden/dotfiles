@@ -8,14 +8,18 @@ help:
 	@echo "restore       - Restore configuration files via \`stow\`"
 	@echo "install       - Install platform-dependant packages and dependencies"
 	@echo "configure     - Set system-wide configurations and settings"
-	@echo "lint          - Run pre-commit checks across the repository"
+	@echo "lint          - Run pre-commit checks (pass FILES='...' to scope)"
 	@echo "format        - Format shell, Lua, and Python files"
 	@echo "format-sh     - Format shell files with shfmt"
 	@echo "format-lua    - Format Lua files with stylua"
 	@echo "format-python - Format Python files with ruff"
 
 lint:
+ifdef FILES
+	pre-commit run --files $(FILES)
+else
 	pre-commit run --all-files
+endif
 
 format: format-sh format-lua format-python
 
