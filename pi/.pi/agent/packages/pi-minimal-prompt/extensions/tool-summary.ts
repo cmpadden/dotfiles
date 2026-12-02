@@ -1377,6 +1377,7 @@ export interface FormattedRowInput {
 export interface GroupLayout {
   rowWidth: number;
   padLeft: number;
+  padRight: number;
   nameWidth: number;
   contextWidth: number;
   addedWidth: number;
@@ -1389,25 +1390,74 @@ export interface GroupLayout {
   summaryEndCol: number;
 }
 
-export function computeGroupLayout(rows: readonly FormattedRowInput[], width: number, outputPad: number): GroupLayout {
+export interface GroupLayoutExtra {
+  status?: ToolRowStatus;
+  durationText?: string;
+  diffStats?: DiffStats;
+}
+
+export function summarizeRunMeta(rows: readonly FormattedRowInput[]): {
+  status: ToolRowStatus;
+  diffStats?: DiffStats;
+} {
+  const anyRunning = rows.some((r) => r.status === "running");
+  const lastRow = rows[rows.length - 1];
+  const status: ToolRowStatus =
+    anyRunning ? "running" : lastRow?.status === "failed" ? "failed" : "done";
+  let added = 0;
+  let removed = 0;
+  for (const r of rows) {
+    if (r.diffStats) {
+      added += r.diffStats.added;
+      removed += r.diffStats.removed;
+    }
+  }
+  return {
+    status,
+    diffStats: added > 0 || removed > 0 ? { added, removed } : undefined,
+  };
+}
+
+function styleToolStatus(status: ToolRowStatus, text: string, theme: Theme): string {
+  return status === "failed"
+    ? theme.fg("error", text)
+    : status === "running"
+      ? theme.fg("warning", text)
+      : theme.fg("muted", text);
+}
+
+export function computeGroupLayout(
+  rows: readonly FormattedRowInput[],
+  width: number,
+  outputPad: number,
+  indent = 0,
+  extra?: GroupLayoutExtra,
+): GroupLayout {
   const rowWidth = Math.max(1, width);
-  const padLeft = Math.max(1, outputPad);
+  const padRight = Math.max(1, outputPad);
+  const padLeft = padRight + Math.max(0, indent);
   const maxName = rows.reduce((max, r) => Math.max(max, Math.min(10, visibleWidth(r.displayName))), 4);
   const nameWidth = Math.max(4, Math.min(10, maxName));
 
-  const statusWidth = rows.reduce((max, r) => Math.max(max, r.status.length), 4);
-  const maxDur = rows.reduce((max, r) => Math.max(max, visibleWidth(r.durationText)), 0);
+  const statusWidth = Math.max(
+    rows.reduce((max, r) => Math.max(max, r.status.length), 4),
+    extra?.status ? extra.status.length : 0,
+  );
+  const maxDur = Math.max(
+    rows.reduce((max, r) => Math.max(max, visibleWidth(r.durationText)), 0),
+    extra?.durationText ? visibleWidth(extra.durationText) : 0,
+  );
   const durationWidth = Math.min(7, maxDur);
   const rightGap = durationWidth > 0 ? 2 : 0;
-  const rightBlockWidth = statusWidth + rightGap + durationWidth;
+  const rightBlockWidth = durationWidth + rightGap + statusWidth;
 
-  const prefixWidth = padLeft + nameWidth + 2; // pad + name + gutter(2)
-  const rightTotalWidth = rightBlockWidth + padLeft;
+  const prefixWidth = padLeft + nameWidth + 2; // padLeft + name + gutter(2)
+  const rightTotalWidth = rightBlockWidth + padRight;
   const middleBudget = Math.max(0, rowWidth - prefixWidth - 2 - rightTotalWidth);
   let remaining = middleBudget;
 
-  let addedWidth = 0;
-  let removedWidth = 0;
+  let addedWidth = extra?.diffStats ? `+${extra.diffStats.added}`.length : 0;
+  let removedWidth = extra?.diffStats ? `-${extra.diffStats.removed}`.length : 0;
   for (const r of rows) {
     if (!r.diffStats) continue;
     addedWidth = Math.max(addedWidth, `+${r.diffStats.added}`.length);
@@ -1439,6 +1489,7 @@ export function computeGroupLayout(rows: readonly FormattedRowInput[], width: nu
   return {
     rowWidth,
     padLeft,
+    padRight,
     nameWidth,
     contextWidth,
     addedWidth,
@@ -1459,21 +1510,17 @@ export function renderToolRowLine(
   theme: Theme,
 ): string {
   const renderWidth = Math.min(width, layout.rowWidth);
-  const pad = " ".repeat(layout.padLeft);
+  const leftPad = " ".repeat(layout.padLeft);
+  const rightPad = " ".repeat(layout.padRight);
 
   // Col 1: tool name (left-aligned within nameWidth)
   const truncatedName = truncateToWidth(theme.fg(toolNameColor(row.toolName), row.displayName), layout.nameWidth, theme.fg("muted", "…"));
   const namePad = " ".repeat(Math.max(0, layout.nameWidth - visibleWidth(truncatedName)));
   const styledName = truncatedName + namePad;
 
-  // Right block: status + gap + right-aligned duration
+  // Right block: right-aligned duration + gap + status
   const statusPadded = row.status.padEnd(layout.statusWidth, " ");
-  const styledStatus =
-    row.status === "failed"
-      ? theme.fg("error", statusPadded)
-      : row.status === "running"
-        ? theme.fg("warning", statusPadded)
-        : theme.fg("muted", statusPadded);
+  const styledStatus = styleToolStatus(row.status, statusPadded, theme);
 
   const durTrunc = layout.durationWidth > 0
     ? truncateToWidth(theme.fg("muted", row.durationText), layout.durationWidth, "")
@@ -1483,12 +1530,12 @@ export function renderToolRowLine(
     : "";
 
   const rightBlock = layout.durationWidth > 0
-    ? styledStatus + " ".repeat(layout.rightGap) + durPadded
+    ? durPadded + " ".repeat(layout.rightGap) + styledStatus
     : styledStatus;
 
-  const leftPrefix = pad + styledName + "  ";
+  const leftPrefix = leftPad + styledName + "  ";
   const leftPrefixWidth = layout.padLeft + layout.nameWidth + 2;
-  const rightTotalWidth = layout.rightBlockWidth + layout.padLeft;
+  const rightTotalWidth = layout.rightBlockWidth + layout.padRight;
 
   const middleBudget = Math.max(0, renderWidth - leftPrefixWidth - 2 - rightTotalWidth);
 
@@ -1532,7 +1579,7 @@ export function renderToolRowLine(
     middle = `${summaryText}${summaryPad}`;
   }
 
-  const line = `${leftPrefix}${middle}  ${rightBlock}${pad}`;
+  const line = `${leftPrefix}${middle}  ${rightBlock}${rightPad}`;
   return truncateToWidth(line, renderWidth, "");
 }
 
@@ -1543,7 +1590,7 @@ export function renderErrorPreviewLine(
   theme: Theme,
 ): string {
   const renderWidth = Math.min(width, layout.rowWidth);
-  const maxEndCol = Math.min(layout.summaryEndCol, Math.max(0, renderWidth - layout.rightBlockWidth - layout.padLeft - 2));
+  const maxEndCol = Math.min(layout.summaryEndCol, Math.max(0, renderWidth - layout.rightBlockWidth - layout.padRight - 2));
   const pad = " ".repeat(layout.padLeft);
   const prefix = `${pad}${theme.fg("borderMuted", "└")} `;
   const budget = Math.max(0, maxEndCol - visibleWidth(prefix));
@@ -1558,11 +1605,40 @@ export interface RunSummaryInput {
   durationText: string;
 }
 
-function fillBgLine(content: string, width: number, bg: ThemeBg, theme: Theme): string {
-  const truncated = truncateToWidth(content, width, "");
-  const padRight = " ".repeat(Math.max(0, width - visibleWidth(truncated)));
+function sgrResetsBg(params: string): boolean {
+  if (params === "") return true;
+  const parts = params.split(";").map((p) => (p === "" ? 0 : Number(p)));
+  let resets = false;
+  for (let i = 0; i < parts.length; i++) {
+    const code = parts[i]!;
+    if (code === 0 || code === 49) {
+      resets = true;
+    } else if ((code >= 40 && code <= 47) || (code >= 100 && code <= 107)) {
+      resets = false;
+    } else if (code === 48) {
+      resets = false;
+      const mode = parts[i + 1];
+      if (mode === 5) i += 2;
+      else if (mode === 2) i += 4;
+    } else if (code === 38) {
+      const mode = parts[i + 1];
+      if (mode === 5) i += 2;
+      else if (mode === 2) i += 4;
+    }
+  }
+  return resets;
+}
+
+export function fillBgLine(content: string, width: number, bg: ThemeBg, theme: Theme): string {
+  const renderWidth = Math.max(1, width);
+  const truncated = truncateToWidth(content, renderWidth, "");
+  const padRight = " ".repeat(Math.max(0, renderWidth - visibleWidth(truncated)));
   const bgAnsi = typeof theme.getBgAnsi === "function" ? theme.getBgAnsi(bg) : "";
-  const reapplied = bgAnsi ? truncated.replace(/\x1b\[0m/g, `\x1b[0m${bgAnsi}`) : truncated;
+  const reapplied = bgAnsi
+    ? truncated.replace(/\x1b\[([0-9;]*)m/g, (match, params: string) =>
+        sgrResetsBg(params) ? `${match}${bgAnsi}` : match,
+      )
+    : truncated;
   return theme.bg(bg, reapplied + padRight);
 }
 
@@ -1575,11 +1651,14 @@ export function renderRunSummaryLine(
   width: number,
   outputPad: number,
   theme: Theme,
+  layout?: GroupLayout,
 ): string {
   const { rows, expanded, active, durationText } = input;
   const renderWidth = Math.max(1, width);
   const padLeft = Math.max(1, outputPad);
   const pad = " ".repeat(padLeft);
+
+  const caret = theme.fg("muted", expanded ? "▾" : "▸");
 
   const runningRows = rows.filter((r) => r.status === "running");
   const failedCount = rows.filter((r) => r.status === "failed").length;
@@ -1593,19 +1672,13 @@ export function renderRunSummaryLine(
   // Rolling live view while collapsed and run is still active
   if (!expanded && active && lastRow) {
     const spotlight = runningRows[runningRows.length - 1] ?? lastRow;
-    const styledStatus =
-      runStatus === "running"
-        ? theme.fg("warning", "running")
-        : runStatus === "failed"
-          ? theme.fg("error", "failed")
-          : "";
-    if (styledStatus) rightParts.push(styledStatus);
     if (durationText) rightParts.push(theme.fg("muted", truncateToWidth(durationText, 7, "")));
+    rightParts.push(styleToolStatus(runStatus, runStatus, theme));
 
     const rightBlock = rightParts.join("  ");
     const rightWidth = visibleWidth(rightBlock);
 
-    const prefix = `${pad}${theme.fg("text", String(rows.length))} `;
+    const prefix = `${pad}${caret} ${theme.fg("text", String(rows.length))} `;
     const prefixWidth = visibleWidth(prefix);
     const middleBudget = Math.max(0, renderWidth - prefixWidth - (rightWidth > 0 ? rightWidth + 2 : 0) - padLeft);
 
@@ -1658,22 +1731,32 @@ export function renderRunSummaryLine(
   }
   const breakdown = shown.join(", ");
 
-  if (totalAdded > 0 || totalRemoved > 0) {
-    rightParts.push(`${theme.fg("toolDiffAdded", `+${totalAdded}`)} ${theme.fg("toolDiffRemoved", `-${totalRemoved}`)}`);
-  }
-  if (runStatus === "running") {
-    rightParts.push(theme.fg("warning", "running"));
-  } else if (runStatus === "failed") {
-    rightParts.push(theme.fg("error", "failed"));
-  }
-  if (durationText) {
-    rightParts.push(theme.fg("muted", truncateToWidth(durationText, 7, "")));
+  if (layout) {
+    if (layout.diffWidth > 0 && (totalAdded > 0 || totalRemoved > 0)) {
+      const addStr = `+${totalAdded}`.padStart(layout.addedWidth, " ");
+      const remStr = `-${totalRemoved}`.padStart(layout.removedWidth, " ");
+      rightParts.push(`${theme.fg("toolDiffAdded", addStr)} ${theme.fg("toolDiffRemoved", remStr)}`);
+    }
+    if (layout.durationWidth > 0) {
+      const durTrunc = truncateToWidth(theme.fg("muted", durationText), layout.durationWidth, "");
+      const durPadded = " ".repeat(Math.max(0, layout.durationWidth - visibleWidth(durTrunc))) + durTrunc;
+      rightParts.push(durPadded);
+    }
+    rightParts.push(styleToolStatus(runStatus, runStatus.padEnd(layout.statusWidth, " "), theme));
+  } else {
+    if (totalAdded > 0 || totalRemoved > 0) {
+      rightParts.push(`${theme.fg("toolDiffAdded", `+${totalAdded}`)} ${theme.fg("toolDiffRemoved", `-${totalRemoved}`)}`);
+    }
+    if (durationText) {
+      rightParts.push(theme.fg("muted", truncateToWidth(durationText, 7, "")));
+    }
+    rightParts.push(styleToolStatus(runStatus, runStatus, theme));
   }
 
   const rightBlock = rightParts.join("  ");
   const rightWidth = visibleWidth(rightBlock);
 
-  const prefix = `${pad}${theme.fg("text", `${rows.length} steps`)}  `;
+  const prefix = `${pad}${caret} ${theme.fg("text", `${rows.length} steps`)}  `;
   const prefixWidth = visibleWidth(prefix);
   const middleBudget = Math.max(0, renderWidth - prefixWidth - (rightWidth > 0 ? rightWidth + 2 : 0) - padLeft);
 

@@ -12,11 +12,13 @@ export type ToolRenderContext = Parameters<NonNullable<ToolRenderers["renderCall
 import {
   computeGroupLayout,
   extractErrorPreview,
+  fillBgLine,
   formatDuration,
   type FormattedRowInput,
   renderErrorPreviewLine,
   renderRunSummaryLine,
   renderToolRowLine,
+  summarizeRunMeta,
   summarizeTool,
   textFromResult,
   type ToolRowStatus,
@@ -191,8 +193,9 @@ function renderExpandedBody(
   width: number,
   theme: Theme,
   onInvalidate: () => void,
+  indent = 0,
 ): string[] {
-  const guide = `${" ".repeat(Math.max(1, row.outputPad))}${theme.fg("borderMuted", "│")} `;
+  const guide = `${" ".repeat(Math.max(1, row.outputPad) + Math.max(0, indent))}${theme.fg("borderMuted", "│")} `;
   const guideWidth = visibleWidth(guide);
   const innerWidth = Math.max(10, width - guideWidth);
   const rawLines: string[] = [];
@@ -931,23 +934,27 @@ class ToolGroupComponent implements Component {
     const formatted = members.map(toFormattedRow);
     const outputPad = members[0]!.outputPad;
 
-    // Single-tool run: render directly as a 1-line tool row (plus inline error preview once closed)
+    const padLine = fillBgLine("", width, "toolPendingBg", this.theme);
+    const fillCard = (line: string): string => fillBgLine(line, width, "toolPendingBg", this.theme);
+
+    // Single-tool run: padded tool card (row + optional expanded body or inline error preview)
     if (members.length === 1) {
       const row = members[0]!;
       const layout = computeGroupLayout(formatted, width, outputPad);
-      const lines: string[] = [renderToolRowLine(formatted[0]!, layout, width, this.theme)];
+      const lines: string[] = [padLine, fillCard(renderToolRowLine(formatted[0]!, layout, width, this.theme))];
       if (row.localExpanded) {
         lines.push(
           ...renderExpandedBody(row, width, this.theme, () =>
             this.tracker.invalidateLeader(this.leaderToolCallId),
-          ),
+          ).map(fillCard),
         );
       } else if (row.isError && !row.isPartial && run.closed) {
         const preview = extractErrorPreview(row.result);
         if (preview) {
-          lines.push(renderErrorPreviewLine(preview, layout, width, this.theme));
+          lines.push(fillCard(renderErrorPreviewLine(preview, layout, width, this.theme)));
         }
       }
+      lines.push(padLine);
       this.rowRanges = [{ kind: "row", toolCallId: row.toolCallId, startY: 0, endY: lines.length }];
       return lines;
     }
@@ -955,7 +962,7 @@ class ToolGroupComponent implements Component {
     const anyRunning = members.some((m) => m.isPartial);
     const runDurText = formatDuration(runDurationMs(run, members), anyRunning);
 
-    // Multi-tool run, Level 0 (folded): strictly 1 rolling/summary line in place
+    // Multi-tool run, Level 0 (folded): rolling/summary card with 1-line internal padding above and below
     if (!run.expanded) {
       const summaryLine = renderRunSummaryLine(
         {
@@ -968,16 +975,20 @@ class ToolGroupComponent implements Component {
         outputPad,
         this.theme,
       );
-      this.rowRanges = [{ kind: "runHeader", startY: 0, endY: 1 }];
-      return [summaryLine];
+      this.rowRanges = [{ kind: "runHeader", startY: 0, endY: 3 }];
+      return [padLine, summaryLine, padLine];
     }
 
-    // Multi-tool run, Level 1 (expanded chain): collapsible header + full command chain
-    const layout = computeGroupLayout(formatted, width, outputPad);
-    const lines: string[] = [];
-    const ranges: ClickRange[] = [];
-
-    lines.push(
+    // Multi-tool run, Level 1 (expanded chain): unfolding card (top pad + header + spacer + indented command chain + bottom pad)
+    const expandedIndent = 3; // padRight(1) + 3 = 4 spaces before expanded tool rows
+    const runMeta = summarizeRunMeta(formatted);
+    const layout = computeGroupLayout(formatted, width, outputPad, expandedIndent, {
+      status: runMeta.status,
+      durationText: runDurText,
+      diffStats: runMeta.diffStats,
+    });
+    const lines: string[] = [
+      padLine,
       renderRunSummaryLine(
         {
           rows: formatted,
@@ -988,28 +999,35 @@ class ToolGroupComponent implements Component {
         width,
         outputPad,
         this.theme,
+        layout,
       ),
-    );
-    ranges.push({ kind: "runHeader", startY: 0, endY: 1 });
+      padLine,
+    ];
+    const ranges: ClickRange[] = [{ kind: "runHeader", startY: 0, endY: 3 }];
 
     for (let i = 0; i < members.length; i++) {
       const row = members[i]!;
       const startY = lines.length;
-      lines.push(renderToolRowLine(formatted[i]!, layout, width, this.theme));
+      lines.push(fillCard(renderToolRowLine(formatted[i]!, layout, width, this.theme)));
       if (row.localExpanded) {
-        const body = renderExpandedBody(row, width, this.theme, () =>
-          this.tracker.invalidateLeader(this.leaderToolCallId),
+        const body = renderExpandedBody(
+          row,
+          width,
+          this.theme,
+          () => this.tracker.invalidateLeader(this.leaderToolCallId),
+          expandedIndent,
         );
-        lines.push(...body);
+        lines.push(...body.map(fillCard));
       } else if (row.isError && !row.isPartial) {
         const preview = extractErrorPreview(row.result);
         if (preview) {
-          lines.push(renderErrorPreviewLine(preview, layout, width, this.theme));
+          lines.push(fillCard(renderErrorPreviewLine(preview, layout, width, this.theme)));
         }
       }
       ranges.push({ kind: "row", toolCallId: row.toolCallId, startY, endY: lines.length });
     }
 
+    lines.push(padLine);
     this.rowRanges = ranges;
     return lines;
   }

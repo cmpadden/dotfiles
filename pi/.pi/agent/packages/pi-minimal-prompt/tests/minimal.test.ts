@@ -6,6 +6,7 @@ import { type ToolRenderContext, ToolRunTracker } from "../extensions/minimal.ts
 import {
   analyzeBashCommand,
   extractErrorPreview,
+  fillBgLine,
   formatDuration,
   splitPathDisplay,
   summarizeBashCommand,
@@ -338,15 +339,19 @@ describe("ToolRunTracker grouping & interaction", () => {
       return { callComp, resComp, ctx };
     });
 
-    // Level 0 (collapsed): multi-tool run renders strictly 1 full-width rolling line across all widths
+    // Level 0 (collapsed): multi-tool run renders 3 full-width lines (1 internal pad above & below) across all widths
     for (const width of [50, 80, 110, 140, 220]) {
       const leaderLines = components[0]!.callComp.render(width);
-      assert.equal(leaderLines.length, 1, `expected 1 rolling line at width ${width}`);
-      assert.equal(
-        visibleWidth(leaderLines[0]!),
-        width,
-        `expected full-width strip at width ${width}, got ${visibleWidth(leaderLines[0]!)}`,
-      );
+      assert.equal(leaderLines.length, 3, `expected 3 padded rolling lines at width ${width}`);
+      for (const line of leaderLines) {
+        assert.equal(
+          visibleWidth(line),
+          width,
+          `expected full-width strip at width ${width}, got ${visibleWidth(line)}`,
+        );
+      }
+      assert.equal(stripAnsi(leaderLines[0]!).trim(), "");
+      assert.equal(stripAnsi(leaderLines[2]!).trim(), "");
       // Followers render 0 lines
       for (let i = 1; i < components.length; i++) {
         assert.deepEqual(components[i]!.callComp.render(width), []);
@@ -354,26 +359,26 @@ describe("ToolRunTracker grouping & interaction", () => {
       }
     }
 
-    // Active rolling line spotlights latest command + step count + failure badge (no redundant done)
-    const rollingLine = stripAnsi(components[0]!.callComp.render(105)[0]!);
-    assert.match(rollingLine, /^ 4 bash git log; git show \| grep \/auth\/ · 1 failed\s+0\.5s $/);
+    // Active rolling line spotlights latest command + step count + failure badge + duration + status
+    const rollingLine = stripAnsi(components[0]!.callComp.render(105)[1]!);
+    assert.match(rollingLine, /^ ▸ 4 bash git log; git show \| grep \/auth\/ · 1 failed\s+0\.5s  done $/);
 
-    // Closing the active run settles the 1-line summary into step breakdown
+    // Closing the active run settles the summary into step breakdown
     tracker.closeActiveRun();
-    const settledLine = stripAnsi(components[0]!.callComp.render(105)[0]!);
-    assert.match(settledLine, /^ 4 steps\s+2 bash, 2 read · 1 failed\s+0\.5s $/);
+    const settledLine = stripAnsi(components[0]!.callComp.render(105)[1]!);
+    assert.match(settledLine, /^ ▸ 4 steps\s+2 bash, 2 read · 1 failed\s+0\.5s  done $/);
 
-    // Clicking the folded 1-line summary expands Level 1 (header + 4 rows + 1 inline failure preview = 6 lines)
+    // Clicking anywhere on the folded 3-line summary band (including bottom padding) expands Level 1
     const beforeExpandInvalidate = leaderInvalidated;
     const expandClick = components[0]!.callComp.handleMouse?.({
       type: "click",
       button: "left",
       x: 10,
-      y: 0,
+      y: 2,
       screenX: 10,
-      screenY: 0,
+      screenY: 2,
       width: 105,
-      height: 1,
+      height: 3,
       shift: false,
       ctrl: false,
       alt: false,
@@ -382,25 +387,32 @@ describe("ToolRunTracker grouping & interaction", () => {
     assert.ok(leaderInvalidated > beforeExpandInvalidate);
 
     const rendered = components[0]!.callComp.render(105).map(stripAnsi);
-    assert.equal(rendered.length, 6);
-    assert.match(rendered[0]!, /^ 4 steps\s+2 bash, 2 read · 1 failed\s+0\.5s $/);
-    assert.match(rendered[1]!, /^ bash\s+git log, status; ls; ripgrep \/foo\/\s+failed\s+0\.1s $/);
-    assert.match(rendered[2]!, /^ └ out-c1$/);
-    assert.match(rendered[3]!, /^ read\s+CHANGELOG\.md\s+argo-cd\/\s+done\s+0\.1s $/);
-    assert.match(rendered[4]!, /^ read\s+index\.md\s+user-management\/\s+done\s+0\.1s $/);
-    assert.match(rendered[5]!, /^ bash\s+git log; git show \| grep \/auth\/\s+done\s+0\.1s $/);
+    assert.equal(rendered.length, 9); // top pad + header + spacer + 4 rows + 1 preview + bottom pad
+    assert.equal(rendered[0]!.trim(), "");
+    assert.match(rendered[1]!, /^ ▾ 4 steps\s+2 bash, 2 read · 1 failed\s+0\.5s  done   $/);
+    assert.equal(rendered[2]!.trim(), "");
+    assert.match(rendered[3]!, /^    bash\s+git log, status; ls; ripgrep \/foo\/\s+0\.1s  failed $/);
+    assert.equal(rendered[4]!.trimEnd(), "    └ out-c1");
+    assert.match(rendered[5]!, /^    read\s+CHANGELOG\.md\s+argo-cd\/\s+0\.1s  done   $/);
+    assert.match(rendered[6]!, /^    read\s+index\.md\s+user-management\/\s+0\.1s  done   $/);
+    assert.match(rendered[7]!, /^    bash\s+git log; git show \| grep \/auth\/\s+0\.1s  done   $/);
+    assert.equal(rendered[8]!.trim(), "");
+    // Duration and status rails align exactly across header and all member rows
+    assert.equal(rendered[1]!.indexOf("0.5s"), rendered[3]!.indexOf("0.1s"));
+    assert.equal(rendered[1]!.indexOf("done"), rendered[3]!.indexOf("failed"));
+    assert.equal(rendered[1]!.indexOf("done"), rendered[5]!.indexOf("done"));
 
-    // Clicking row at y=3 (CHANGELOG.md) expands Level 2 for ONLY CHANGELOG.md
+    // Clicking row at y=5 (CHANGELOG.md) expands Level 2 for ONLY CHANGELOG.md
     const beforeInvalidate = leaderInvalidated;
     const clickRes = components[0]!.callComp.handleMouse?.({
       type: "click",
       button: "left",
       x: 10,
-      y: 3,
+      y: 5,
       screenX: 10,
-      screenY: 3,
+      screenY: 5,
       width: 105,
-      height: 6,
+      height: 9,
       shift: false,
       ctrl: false,
       alt: false,
@@ -409,54 +421,54 @@ describe("ToolRunTracker grouping & interaction", () => {
     assert.ok(leaderInvalidated > beforeInvalidate);
 
     const expandedLines = components[0]!.callComp.render(105).map(stripAnsi);
-    assert.ok(expandedLines.some((l) => l.includes("FULL RESULT: out-c2")));
+    assert.ok(expandedLines.some((l) => l.startsWith("    │ FULL RESULT: out-c2")));
     assert.ok(!expandedLines.some((l) => l.includes("FULL RESULT: out-c1")));
 
-    // Clicking the failure preview line at y=2 expands c1 and replaces the preview with full body
+    // Clicking the failure preview line at y=4 expands c1 and replaces the preview with full body
     components[0]!.callComp.handleMouse?.({
       type: "click",
       button: "left",
       x: 5,
-      y: 2,
+      y: 4,
       screenX: 5,
-      screenY: 2,
+      screenY: 4,
       width: 105,
-      height: 6,
+      height: 9,
       shift: false,
       ctrl: false,
       alt: false,
     });
     const expandedFailLines = components[0]!.callComp.render(105).map(stripAnsi);
-    assert.ok(expandedFailLines.some((l) => l.includes("FULL RESULT: out-c1")));
+    assert.ok(expandedFailLines.some((l) => l.startsWith("    │ FULL RESULT: out-c1")));
     assert.ok(!expandedFailLines.some((l) => l.includes("└ out-c1")));
 
-    // Clicking the header line (y=0) collapses the entire chain back to 1 line
+    // Clicking the header line (y=1) collapses the entire chain back to the 3-line padded band
     components[0]!.callComp.handleMouse?.({
       type: "click",
       button: "left",
       x: 5,
-      y: 0,
+      y: 1,
       screenX: 5,
-      screenY: 0,
+      screenY: 1,
       width: 105,
       height: expandedFailLines.length,
       shift: false,
       ctrl: false,
       alt: false,
     });
-    assert.equal(components[0]!.callComp.render(105).length, 1);
+    assert.equal(components[0]!.callComp.render(105).length, 3);
 
     // Global Ctrl+O (expanded: true) expands Level 1 chain without dumping raw stdout for all rows
     const ctrlOExpandedCtx = { ...components[0]!.ctx, expanded: true };
     tracker.renderCall(calls[0]!.name, calls[0]!.args, mockTheme, ctrlOExpandedCtx, baseRenderers);
     const ctrlOLines = components[0]!.callComp.render(105).map(stripAnsi);
-    assert.equal(ctrlOLines.length, 6);
+    assert.equal(ctrlOLines.length, 9);
     assert.ok(!ctrlOLines.some((l) => l.includes("FULL RESULT:")));
 
-    // Global Ctrl+O off (expanded: false) folds back to 1 line
+    // Global Ctrl+O off (expanded: false) folds back to the 3-line padded band
     const ctrlOCollapsedCtx = { ...components[0]!.ctx, expanded: false };
     tracker.renderCall(calls[0]!.name, calls[0]!.args, mockTheme, ctrlOCollapsedCtx, baseRenderers);
-    assert.equal(components[0]!.callComp.render(105).length, 1);
+    assert.equal(components[0]!.callComp.render(105).length, 3);
 
     // Standalone / HTML export with a different context.state does not mutate live TUI group
     const exportCtx = makeContext({
@@ -504,11 +516,11 @@ describe("ToolRunTracker grouping & interaction", () => {
     const c3Ctx = makeContext({ toolCallId: "t3", args: { command: "pwd" } });
     const c3 = tracker.renderCall("bash", { command: "pwd" }, mockTheme, c3Ctx, undefined);
 
-    // t1 is its own run (1 row)
-    assert.equal(c1.render(80).length, 1);
-    // t2 initially leads [t2, t3] (1 rolling line when folded, 0 for follower)
-    assert.equal(c2.render(80).length, 1);
-    assert.match(stripAnsi(c2.render(80)[0]!), /^ 2\s+/);
+    // t1 is its own run (3-line padded single-tool card)
+    assert.equal(c1.render(80).length, 3);
+    // t2 initially leads [t2, t3] (3-line padded band when folded, 0 for follower)
+    assert.equal(c2.render(80).length, 3);
+    assert.match(stripAnsi(c2.render(80)[1]!), /^ ▸ 2\s+/);
     assert.equal(c3.render(80).length, 0);
 
     // Now t2 returns an image -> t2 isolates itself, t3 becomes leader of its own run!
@@ -521,10 +533,10 @@ describe("ToolRunTracker grouping & interaction", () => {
       undefined,
     );
     const c3After = tracker.renderCall("bash", { command: "pwd" }, mockTheme, c3Ctx, undefined);
-    assert.equal(c2.render(80).length, 1);
-    assert.match(stripAnsi(c2.render(80)[0]!), /^ read\s+pic\.png/);
-    assert.equal(c3After.render(80).length, 1);
-    assert.match(stripAnsi(c3After.render(80)[0]!), /^ bash\s+pwd/);
+    assert.equal(c2.render(80).length, 3);
+    assert.match(stripAnsi(c2.render(80)[1]!), /^ read\s+pic\.png/);
+    assert.equal(c3After.render(80).length, 3);
+    assert.match(stripAnsi(c3After.render(80)[1]!), /^ bash\s+pwd/);
 
     tracker.dispose();
   });
@@ -571,20 +583,30 @@ describe("ToolRunTracker grouping & interaction", () => {
     }
 
     const lines = leader!.render(100).map(stripAnsi);
-    assert.equal(lines.length, 5); // 1 header + 4 rows
-    assert.match(lines[0]!, /^ 4 steps\s+3 edit, 1 bash\s+\+51 -51\s+1\.9s $/);
-    const memberLines = lines.slice(1);
-    // All four member rows must align `done` at the exact same column
-    const doneCols = memberLines.map((l) => l.indexOf("done"));
+    assert.equal(lines.length, 8); // top pad + 1 header + spacer + 4 rows + bottom pad
+    assert.equal(lines[0]!.trim(), "");
+    assert.match(lines[1]!, /^ ▾ 4 steps\s+3 edit, 1 bash\s+\+51 -51  1\.9s  done $/);
+    assert.equal(lines[2]!.trim(), "");
+    assert.equal(lines[7]!.trim(), "");
+    const memberLines = lines.slice(3, 7);
+    // Header and all four member rows must align `done` at the exact same column
+    const doneCols = [lines[1]!, ...memberLines].map((l) => l.indexOf("done"));
     assert.equal(new Set(doneCols).size, 1);
-    // All three edits must align the directory column and the `-` column
+    // Header and bash row must align duration at the exact same column
+    assert.equal(lines[1]!.indexOf("1.9s"), memberLines[3]!.indexOf("1.8s"));
+    // Header and all three edits must align `+` / `-` diff rails at the exact same column
+    const plusCols = [lines[1]!.indexOf("+51"), memberLines[0]!.indexOf("+27"), memberLines[2]!.indexOf("+21")];
+    assert.equal(new Set(plusCols).size, 1);
+    const minusCols = [lines[1]!.indexOf("-51"), memberLines[0]!.indexOf("-22"), memberLines[1]!.indexOf("-9") - 1, memberLines[2]!.indexOf("-20")];
+    assert.equal(new Set(minusCols).size, 1);
+    // All three edits must align the directory column
     const dirCols = [memberLines[0]!.indexOf("extensions/"), memberLines[1]!.indexOf("extensions/"), memberLines[2]!.indexOf("tests/")];
     assert.equal(new Set(dirCols).size, 1);
     // Instant edits (<100ms) omit duration while preserving right rail alignment with 1.8s bash row
-    assert.match(memberLines[0]!, /extensions\/\s+\+27 -22\s+done\s+ $/);
-    assert.match(memberLines[1]!, /extensions\/\s+\+3  -9\s+done\s+ $/);
-    assert.match(memberLines[2]!, /tests\/\s+\+21 -20\s+done\s+ $/);
-    assert.match(memberLines[3]!, /node a; \$TSC; pre-commit e\s+done\s+1\.8s $/);
+    assert.match(memberLines[0]!, /extensions\/\s+\+27 -22        done $/);
+    assert.match(memberLines[1]!, /extensions\/\s+\+3  -9        done $/);
+    assert.match(memberLines[2]!, /tests\/\s+\+21 -20        done $/);
+    assert.match(memberLines[3]!, /node a; \$TSC; pre-commit e\s+1\.8s  done $/);
 
     // Wide terminal (220 cols) spans full terminal width to match status bar and user bubbles
     const wideLines = leader!.render(220).map(stripAnsi);
@@ -653,18 +675,20 @@ describe("ToolRunTracker grouping & interaction", () => {
     );
 
     const lines = leader.render(140).map(stripAnsi);
-    assert.equal(lines.length, 4); // 1 header + 2 rows + 1 preview
-    const dirCol = lines[1]!.indexOf("extensions/");
-    const failedCol = lines[2]!.indexOf("failed");
-    const previewLine = lines[3]!;
-    assert.ok(previewLine.startsWith(" └ exit 2: "));
-    assert.ok(previewLine.endsWith("…"));
-    // Preview must stop with at least a 2-space gutter before the first right-side column (`extensions/`)
+    assert.equal(lines.length, 7); // top pad + 1 header + spacer + 2 rows + 1 preview + bottom pad
+    const dirCol = lines[3]!.indexOf("extensions/");
+    const failedCol = lines[4]!.indexOf("failed");
+    const previewLine = lines[5]!;
+    assert.equal(visibleWidth(previewLine), 140);
+    const previewText = previewLine.trimEnd();
+    assert.ok(previewText.startsWith("    └ exit 2: "));
+    assert.ok(previewText.endsWith("…"));
+    // Preview text must stop with at least a 2-space gutter before the first right-side column (`extensions/`)
     assert.ok(
-      visibleWidth(previewLine) <= dirCol - 2,
-      `preview width ${visibleWidth(previewLine)} spilled past context col ${dirCol}`,
+      visibleWidth(previewText) <= dirCol - 2,
+      `preview width ${visibleWidth(previewText)} spilled past context col ${dirCol}`,
     );
-    assert.ok(visibleWidth(previewLine) < failedCol);
+    assert.ok(visibleWidth(previewText) < failedCol);
 
     tracker.dispose();
   });
@@ -702,13 +726,42 @@ describe("ToolRunTracker grouping & interaction", () => {
 
     colorTracker.length = 0;
     bgTracker.length = 0;
-    c1.render(100);
-    assert.ok(bgTracker.includes("toolPendingBg"));
+    const expanded = c1.render(100);
+    assert.equal(expanded.length, 7); // top pad + header + spacer + 3 rows + bottom pad
+    // padLine + header + 3 rows all use toolPendingBg
+    assert.deepEqual(bgTracker, ["toolPendingBg", "toolPendingBg", "toolPendingBg", "toolPendingBg", "toolPendingBg"]);
+    assert.equal(expanded[0], expanded[2]);
+    assert.equal(expanded[0], expanded[6]);
+    assert.ok(colorTracker.some((c) => c.color === "muted" && c.text === "▾"));
+    // Individual tool rows do not render a caret
+    assert.ok(!colorTracker.some((c) => c.text === "▸"));
     assert.ok(colorTracker.some((c) => c.color === "muted" && c.text.trim() === "done"));
     assert.ok(colorTracker.some((c) => c.color === "error" && c.text.trim() === "failed"));
     assert.ok(colorTracker.some((c) => c.color === "warning" && c.text.trim() === "running"));
 
+    // Collapsing wraps the summary line in 1 internal toolPendingBg line above and below
+    tracker.toggleRunExpanded("s1");
+    bgTracker.length = 0;
+    const collapsed = c1.render(100);
+    assert.equal(collapsed.length, 3);
+    assert.deepEqual(bgTracker, ["toolPendingBg", "toolPendingBg"]);
+    assert.equal(collapsed[0], collapsed[2]);
+
     tracker.dispose();
+  });
+
+  it("re-applies background across SGR resets without misreading RGB foreground channels", () => {
+    const BG = "\x1b[48;2;40;40;50m";
+    const ansiTheme = {
+      getBgAnsi: () => BG,
+      bg: (_color: string, text: string) => `${BG}${text}\x1b[49m`,
+    } as unknown as Theme;
+
+    const input = "\x1b[38;2;0;49;0mrgb\x1b[0m plain \x1b[49mbgreset\x1b[0;32mgreen";
+    const filled = fillBgLine(input, 30, "toolPendingBg", ansiTheme);
+    assert.ok(filled.includes(`\x1b[38;2;0;49;0mrgb\x1b[0m${BG}`));
+    assert.ok(!filled.includes(`\x1b[38;2;0;49;0m${BG}`));
+    assert.ok(filled.includes(`\x1b[49m${BG}bgreset\x1b[0;32m${BG}green`));
   });
 });
 
