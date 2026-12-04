@@ -1,8 +1,10 @@
 import {
+  type ContextUsage,
   CustomEditor,
   type ExtensionAPI,
   type ExtensionContext,
   type KeybindingsManager,
+  type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import { homedir } from "node:os";
 import {
@@ -13,6 +15,59 @@ import {
 } from "@earendil-works/pi-tui";
 
 const HOME_DIRECTORY = homedir();
+const CONTEXT_WARN_TOKENS = 150_000;
+const CONTEXT_ERROR_TOKENS = 250_000;
+const CONTEXT_WARN_PERCENT = 70;
+const CONTEXT_ERROR_PERCENT = 90;
+
+export function formatTokenCount(tokens: number): string {
+  if (tokens >= 1_000_000) {
+    const millions = tokens / 1_000_000;
+    return `${millions >= 10 ? Math.round(millions) : millions.toFixed(1).replace(/\.0$/, "")}m`;
+  }
+  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}k`;
+  return String(Math.round(tokens));
+}
+
+export function formatContextUsage(usage: ContextUsage | undefined): string {
+  if (!usage) return "";
+  if (usage.tokens != null && usage.percent != null) {
+    return `${formatTokenCount(usage.tokens)} (${Math.round(usage.percent)}%)`;
+  }
+  if (usage.tokens != null) return formatTokenCount(usage.tokens);
+  if (usage.percent != null) return `${Math.round(usage.percent)}%`;
+  return "";
+}
+
+export function contextUsageTone(
+  usage: ContextUsage | undefined,
+): "text" | "warning" | "error" {
+  if (!usage) return "text";
+  const tokens = usage.tokens ?? 0;
+  const percent = usage.percent ?? 0;
+  if (percent >= CONTEXT_ERROR_PERCENT || tokens >= CONTEXT_ERROR_TOKENS) {
+    return "error";
+  }
+  if (percent >= CONTEXT_WARN_PERCENT || tokens >= CONTEXT_WARN_TOKENS) {
+    return "warning";
+  }
+  return "text";
+}
+
+export function computeBranchCost(entries: readonly SessionEntry[]): number {
+  let total = 0;
+  for (const entry of entries) {
+    if (entry.type !== "message") continue;
+    const message = entry.message;
+    if (message.role === "assistant" || message.role === "toolResult") {
+      const cost = message.usage?.cost?.total;
+      if (typeof cost === "number" && Number.isFinite(cost)) {
+        total += cost;
+      }
+    }
+  }
+  return total;
+}
 
 function displayPath(path: string): string {
   if (path === HOME_DIRECTORY) return "~";
@@ -65,14 +120,19 @@ function alignStatus(left: string, right: string, width: number): string {
 }
 
 class StatusEditor extends CustomEditor {
+  private readonly ctx: ExtensionContext;
+  private readonly getGitBranch: () => string | null;
+
   constructor(
     tui: TUI,
     editorTheme: EditorTheme,
     keybindings: KeybindingsManager,
-    private readonly ctx: ExtensionContext,
-    private readonly getGitBranch: () => string | null,
+    ctx: ExtensionContext,
+    getGitBranch: () => string | null,
   ) {
     super(tui, editorTheme, keybindings, { paddingX: 1 });
+    this.ctx = ctx;
+    this.getGitBranch = getGitBranch;
   }
 
   override setPaddingX(_padding: number): void {
@@ -86,22 +146,17 @@ class StatusEditor extends CustomEditor {
     const model = this.ctx.model?.id ?? "no model";
     const thinking = this.ctx.thinkingLevel;
     const usage = this.ctx.getContextUsage();
-    const context = usage ? `${Math.round(usage.percent)}%` : "";
-    const contextForeground = (usage?.percent ?? 0) >= 90
-      ? "error"
-      : "text";
+    const context = formatContextUsage(usage);
+    const contextForeground = contextUsageTone(usage);
 
-    const cost = this.ctx.sessionManager.getBranch().reduce((total, entry) => {
-      if (entry.type !== "message" || entry.message.role !== "assistant") return total;
-      return total + entry.message.usage.cost.total;
-    }, 0);
+    const cost = computeBranchCost(this.ctx.sessionManager.getBranch());
     const delimiter = " ";
     const modelLabel = theme.fg(
       "text",
       thinking ? `${model} (${thinking})` : model,
     );
     const usageLabel = context ? theme.fg(contextForeground, context) : "";
-    const costLabel = theme.fg(contextForeground, `$${cost.toFixed(2)}`);
+    const costLabel = theme.fg("text", `$${cost.toFixed(2)}`);
     const viewportLabel = [
       scrollLabel(base[0] ?? ""),
       scrollLabel(base[bottom] ?? ""),
