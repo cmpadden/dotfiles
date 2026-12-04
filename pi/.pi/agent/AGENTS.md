@@ -1,9 +1,8 @@
 # Personal workflow preferences
 
-- Use `wt` (worktrunk) rather than raw `git worktree` commands when listing, creating, switching, removing, or merging Git worktrees. Check `wt --help` or the relevant subcommand help before using an unfamiliar operation.
-
-- Never create a GitHub issue solely to satisfy a pull request template, checklist, or repository convention. When asked to create a pull request and no suitable issue already exists, create the pull request without an issue link and leave the corresponding checklist item unchecked. Only create a GitHub issue when I explicitly ask for one.
-
-- Batch independent read-only tool calls (`read`, `rg`, `git status`/`diff`) in a single turn instead of issuing them one per turn.
-
-- Keep search outputs bounded: pass `--max-columns 200 --max-columns-preview` or `-l` when grepping `node_modules/`, `dist/`, build outputs, or vendored code, and never run unbounded `find ~` / `find "$HOME"`.
+- Use `wt` (worktrunk) instead of raw `git worktree` commands. Check `wt --help` or subcommand help before unfamiliar operations.
+- Never create a GitHub issue just to satisfy a PR template or checklist; leave issue links/items unchecked unless explicitly asked to open an issue.
+- Never add public thank-you messages, contributor shout-outs, or `@mentions` to PR descriptions or comments unless explicitly asked—even if a repo convention requests them. Keep attribution factual (source links, license notices, `Co-authored-by` trailers).
+- Batch independent read-only calls (`read`, `rg`, `git status`/`diff`) into one turn instead of single-tool streaks.
+- Bound search outputs: pass `--max-columns 200 --max-columns-preview` or `-l` in `node_modules/`, `dist/`, build outputs, or vendored code; never run unbounded `find ~` / `find "$HOME"`.
+- `gh pr diff <n>` does not accept `-- <path>` pathspecs; use `git diff` in a worktree or filter `gh pr diff <n>` output.

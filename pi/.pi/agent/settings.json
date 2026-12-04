@@ -8,6 +8,9 @@
     "./packages/pi-vim-mode",
     "./packages/pi-remote"
   ],
+  "extensions": [
+    "-extensions/agent-desktop/src/index.ts"
+  ],
   "defaultThinkingLevel": "medium",
   "theme": "catppuccin-latte/dracula-plus",
   "hideThinkingBlock": true,
