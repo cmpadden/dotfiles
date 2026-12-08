@@ -24,75 +24,44 @@ const STATUS_COLORS = {
 const unwrap = (text: string) => text.trim().replace(/\n/g, " ");
 
 const DELEGATE_DESCRIPTION = unwrap(`
-Run a self-contained task in a fresh Pi child.
-Omit model to use pi-delegate.model from settings, otherwise the parent's current model.
-An explicit model overrides both defaults and must be an exact provider/model ID.
-Waits for completion and streams progress; no polling or background jobs.
-Up to three children run concurrently per session; additional calls queue and remain awaited.
-cwd selects an existing directory (default: parent cwd);
-no worktrees are created or removed automatically.
-The child shares credentials, NOT the conversation; include all necessary context.
-Child extensions and MCP are disabled. This is not a sandbox.
-Default tools: read,bash,edit,write. For read-only planning use read,grep,find,ls.
-Output is capped at 50 KiB/2,000 lines; longer output is saved to a temporary file.
+Run a self-contained task in a fresh awaited Pi child (up to 3 concurrent; extra calls queue).
+Inherits credentials, not conversation; extensions and MCP are disabled. Not a sandbox.
+Output caps at 50 KiB / 2,000 lines (overflow saved to a temp file).
 `);
 
 const DELEGATE_PROMPT_GUIDELINES = `
-Give delegate a self-contained task, explicit edit permissions, and expected output;
-children cannot see this conversation.
+Give delegate a self-contained task, explicit edit permissions, and expected output, plus a short label derived from its task (action + targets, e.g. "Rebase PRs #6182–6184", no boilerplate).
 
-Omit delegate's model unless a specific override is needed; the configured default
-or parent model includes the correct provider. Explicit overrides must include the full provider/model ID.
+Omit delegate's model to use pi-delegate.model or the parent model; explicit overrides must be an exact provider/model ID.
 
-Give every delegate call a short label derived from its task (action + specific targets,
-e.g. "Rebase PRs #6182–6184"). Omit shared context, constraints, and boilerplate from the label.
+Avoid delegating trivial work unless the user explicitly requests delegation, including for testing.
 
-Before using delegate, decide whether the task needs isolation.
-For independent write tasks, use wt to prepare separate worktrees first,
-then pass each path as cwd.
-Never reuse a worktree being used by another agent or the user.
-
-For read-only delegate investigations, prefer tools read,grep,find,ls without a new worktree.
-If isolation is uncertain, investigate read-only first. Bash and builds/tests may write files.
-
-Avoid delegating trivial work unless the user explicitly requests delegation,
-including for testing.
-
-Do not run delegate concurrently with parent or sibling writes/branch changes
-in the same checkout. cwd is not a sandbox;
-different subdirectories are not separate worktrees. Verify child findings before acting.
-
-When preparing delegate worktrees with wt, choose an explicit base;
-uncommitted changes are not copied. Do not silently approve hooks,
-assume background setup is finished, or automatically remove worktrees containing useful work.
+For read-only investigations, use tools read,grep,find,ls in the existing checkout (bash/tests may write files). For independent write tasks, prepare separate wt worktrees from an explicit base first and pass each path as cwd—never run concurrent writes or branch changes in the same checkout, never reuse an active worktree, and do not silently approve hooks, assume background setup finished, or remove worktrees with useful work. Verify child findings before acting.
 `.split("\n\n").map(unwrap);
 
 const DELEGATE_PARAMETERS = Type.Object({
   label: Type.Optional(Type.String({
     minLength: 1,
     maxLength: 80,
-    description: "Short display label derived from the task: action + specific targets, e.g. Rebase PRs #6182–6184. No boilerplate.",
+    description: "Short display label (action + targets, e.g. Rebase PRs #6182–6184)",
   })),
   task: Type.String({
     minLength: 1,
-    description: "Self-contained task, context, constraints, and expected output",
+    description: "Self-contained task, context, edit permissions, and expected output",
   }),
   model: Type.Optional(Type.String({
     minLength: 3,
-    description: "Exact provider/model override; omit for pi-delegate.model from settings, otherwise the parent model. Model IDs may contain slashes.",
+    description: "Optional provider/model override (may contain slashes)",
   })),
   cwd: Type.Optional(Type.String({
     minLength: 1,
-    description: unwrap(`
-Existing working directory, absolute or relative to parent cwd; defaults to parent cwd.
-Prepare independent write worktrees with wt first.
-`),
+    description: "Existing directory (default: parent cwd); no worktrees auto-created",
   })),
   thinking: Type.Optional(Type.String({ enum: THINKING_LEVELS })),
   tools: Type.Optional(Type.Array(Type.String({ enum: BUILTIN_TOOLS }), {
     minItems: 1,
     uniqueItems: true,
-    description: "Built-in tool allowlist; omit for read,bash,edit,write",
+    description: "Tool allowlist (default: read,bash,edit,write)",
   })),
 });
 
