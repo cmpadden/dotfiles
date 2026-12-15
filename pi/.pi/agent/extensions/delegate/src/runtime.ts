@@ -17,6 +17,7 @@ const HEARTBEAT_MS = 1000;
 const RECORD_TOO_LARGE = "Child JSONL record exceeded 8 MiB.";
 
 const USAGE_KEYS = ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] as const;
+const OPTIONAL_USAGE_KEYS = ["cacheWrite1h", "reasoning", "imageOutput"] as const;
 const COST_KEYS = ["input", "output", "cacheRead", "cacheWrite", "total"] as const;
 
 export const CHILD_INSTRUCTIONS = [
@@ -64,12 +65,18 @@ interface Outcome {
   assistantSeen: boolean;
   stopReason?: string;
   assistantError?: string;
+  anyTotalFromProvider: boolean;
+  allTotalFromProvider: boolean;
+}
+
+function isBunVirtualPath(script: string): boolean {
+  return script.startsWith("/$bunfs/root/") || /^[A-Za-z]:[\\/]~BUN[\\/]root[\\/]/.test(script);
 }
 
 // Reuse the running Pi (including standalone builds), not whichever `pi` is on PATH.
 export function piInvocation(): Invocation {
   const script = process.argv[1];
-  if (script && !script.startsWith("/$bunfs/root/") && existsSync(script)) {
+  if (script && !isBunVirtualPath(script) && existsSync(script)) {
     return { command: process.execPath, args: [script] };
   }
   if (!/^(node|bun)(\.exe)?$/i.test(basename(process.execPath))) {
@@ -155,7 +162,20 @@ function applyEvent(event: JsonAgentSessionEvent, details: DelegateDetails, outc
         .join("\n");
       if (details.output.trim()) details.latestEvent = details.output.slice(-MAX_ACTIVITY_CHARS);
       for (const key of USAGE_KEYS) details.usage[key] += message.usage?.[key] ?? 0;
+      for (const key of OPTIONAL_USAGE_KEYS) {
+        const value = message.usage?.[key];
+        if (value !== undefined) details.usage[key] = (details.usage[key] ?? 0) + value;
+      }
       for (const key of COST_KEYS) details.usage.cost[key] += message.usage?.cost?.[key] ?? 0;
+      if (message.usage?.cost?.totalFromProvider !== undefined) {
+        outcome.anyTotalFromProvider = true;
+      }
+      if (message.usage?.cost?.totalFromProvider !== true) {
+        outcome.allTotalFromProvider = false;
+      }
+      if (outcome.anyTotalFromProvider) {
+        details.usage.cost.totalFromProvider = outcome.allTotalFromProvider;
+      }
       return true;
     }
     case "tool_execution_start": {
@@ -215,7 +235,11 @@ export async function runDelegate(
       env: { ...process.env, PI_DELEGATE_CHILD: "1" },
     });
 
-    const outcome: Outcome = { assistantSeen: false };
+    const outcome: Outcome = {
+      assistantSeen: false,
+      anyTotalFromProvider: false,
+      allTotalFromProvider: true,
+    };
     let closed = false;
     let buffer = "";
     let spawnError: string | undefined;

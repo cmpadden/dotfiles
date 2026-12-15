@@ -28,7 +28,7 @@ test("manifest is publishable under the requested scope and uses host peers rath
     "@earendil-works/pi-tui": "*",
     typebox: "*",
   });
-  assert.equal(manifest.devDependencies["@earendil-works/pi-coding-agent"], "1.5.0");
+  assert.equal(manifest.devDependencies["@earendil-works/pi-coding-agent"], "1.9.1");
   assert.equal(manifest.scripts.prepare, undefined, "consumer installation must not require development tools");
 });
 

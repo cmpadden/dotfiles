@@ -6,7 +6,10 @@ import {
   matchesKey,
   type AutocompleteProvider,
   type EditorComponent,
+  type Focusable,
   type TUI,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from "@earendil-works/pi-tui";
 
 type CursorEditor = EditorComponent & {
@@ -83,6 +86,10 @@ type PendingOperator = {
 };
 
 type AppEditor = EditorComponent & {
+  focused?: boolean;
+  readonly capturesViewportInput?: boolean;
+  readonly embedWorkingStatus?: boolean;
+  setWorkingStatusIndicator?: (indicator: unknown) => void;
   actionHandlers?: Map<unknown, () => void>;
   onEscape?: () => void;
   onCtrlD?: () => void;
@@ -90,7 +97,7 @@ type AppEditor = EditorComponent & {
   onExtensionShortcut?: (data: string) => boolean;
 };
 
-class VimEditor implements EditorComponent {
+class VimEditor implements EditorComponent, Focusable {
   private mode: "normal" | "insert" = "insert";
   private count = "";
   private pendingOperator: PendingOperator | undefined;
@@ -99,6 +106,26 @@ class VimEditor implements EditorComponent {
     private readonly tui: TUI,
     private readonly base: EditorComponent,
   ) {}
+
+  get focused(): boolean {
+    return (this.base as AppEditor).focused ?? false;
+  }
+
+  set focused(value: boolean) {
+    (this.base as AppEditor).focused = value;
+  }
+
+  get capturesViewportInput(): boolean {
+    return (this.base as AppEditor).capturesViewportInput ?? false;
+  }
+
+  get embedWorkingStatus(): boolean {
+    return (this.base as AppEditor).embedWorkingStatus ?? false;
+  }
+
+  setWorkingStatusIndicator(indicator: unknown): void {
+    (this.base as AppEditor).setWorkingStatusIndicator?.(indicator);
+  }
 
   get onSubmit(): ((text: string) => void) | undefined {
     return this.base.onSubmit;
@@ -162,8 +189,12 @@ class VimEditor implements EditorComponent {
     (this.base as AppEditor).onExtensionShortcut = handler;
   }
 
-  render(width: number): string[] {
+  render(width: number): readonly string[] {
     return this.base.render(width);
+  }
+
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    return this.base.handleMouse?.(event);
   }
 
   invalidate(): void {

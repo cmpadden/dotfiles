@@ -26,6 +26,8 @@ async function fixture(fn, config) {
     assert.deepEqual(loaded.errors, []);
     assert.equal(loaded.extensions.length, 1, "the subfolder manifest loads exactly one extension");
     loaded.runtime.getSettings = () => config === undefined ? {} : { "pi-delegate": config };
+    const usageRecords = [];
+    loaded.runtime.appendUsage = (record) => { usageRecords.push(record); };
     extension = loaded.extensions[0];
     const tool = extension.tools.get("delegate").definition;
     const script = join(directory, "fake-pi.mjs");
@@ -54,7 +56,7 @@ async function fixture(fn, config) {
       else if (task.includes('WAIT')) { process.stdout.write(JSON.stringify(event)+'\\n'); setInterval(()=>{},1000); }
       else process.stdout.write(JSON.stringify(event)+'\\n');
     `);
-    await fn({ tool, ctx, extension, directory });
+    await fn({ tool, ctx, extension, directory, usageRecords });
   } finally {
     for (const handler of extension?.handlers.get("session_shutdown") ?? []) await handler({ reason: "quit" }, { cwd: directory });
     process.argv[1] = oldScript;
@@ -63,16 +65,23 @@ async function fixture(fn, config) {
 }
 
 test("package manifest loads one tool with a small schema and forwards model/thinking/tools to an awaited child", async () => {
-  await fixture(async ({ tool, ctx }) => {
+  await fixture(async ({ tool, ctx, usageRecords }) => {
     assert.equal(tool.executionMode, "parallel");
     assert.ok(tool.promptGuidelines.includes("Avoid delegating trivial work unless the user explicitly requests delegation, including for testing."));
     assert.deepEqual(Object.keys(tool.parameters.properties).sort(), ["cwd", "label", "model", "task", "thinking", "tools"]);
     assert.equal(tool.parameters.required.includes("model"), false);
     const result = await tool.execute("test", {
-      task: "Plan this", model: "test/vendor/model", thinking: "high", tools: ["read", "grep"],
+      label: "Plan work", task: "Plan this", model: "test/vendor/model", thinking: "high", tools: ["read", "grep"],
     }, undefined, undefined, ctx);
     assert.equal(result.isError, false);
-    assert.equal(result.usage.input, 10);
+    assert.equal(result.usage, undefined);
+    assert.equal(result.details.usage.input, 10);
+    assert.equal(usageRecords.length, 1);
+    assert.equal(usageRecords[0].kind, "delegate");
+    assert.equal(usageRecords[0].provider, "test");
+    assert.equal(usageRecords[0].model, "vendor/model");
+    assert.equal(usageRecords[0].note, "Plan work");
+    assert.equal(usageRecords[0].usage.input, 10);
     const child = JSON.parse(result.details.output);
     assert.equal(child.task, "Task: Plan this");
     assert.equal(child.cwd, await realpath(ctx.cwd));
@@ -184,12 +193,16 @@ test("rejects unknown, ambiguous, and blank requests before launching", async ()
 });
 
 test("provider errors are flagged while preserving partial text and usage", async () => {
-  await fixture(async ({ tool, ctx }) => {
+  await fixture(async ({ tool, ctx, usageRecords }) => {
     const result = await tool.execute("test", { task: "FAIL", model: "test/vendor/model" }, undefined, undefined, ctx);
     assert.equal(result.isError, true);
     assert.match(result.content[0].text, /Provider unavailable/);
     assert.match(result.content[0].text, /Task: FAIL/);
-    assert.equal(result.usage.input, 10);
+    assert.equal(result.usage, undefined);
+    assert.equal(result.details.usage.input, 10);
+    assert.equal(usageRecords.length, 1);
+    assert.equal(usageRecords[0].kind, "delegate");
+    assert.equal(usageRecords[0].usage.input, 10);
   });
 });
 

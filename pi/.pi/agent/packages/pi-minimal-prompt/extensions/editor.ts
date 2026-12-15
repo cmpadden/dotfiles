@@ -57,13 +57,19 @@ export function contextUsageTone(
 export function computeBranchCost(entries: readonly SessionEntry[]): number {
   let total = 0;
   for (const entry of entries) {
-    if (entry.type !== "message") continue;
-    const message = entry.message;
-    if (message.role === "assistant" || message.role === "toolResult") {
-      const cost = message.usage?.cost?.total;
-      if (typeof cost === "number" && Number.isFinite(cost)) {
-        total += cost;
+    let cost: number | undefined;
+    if (entry.type === "usage") {
+      cost = entry.usage?.cost?.total;
+    } else if (entry.type === "compaction" || entry.type === "branch_summary") {
+      cost = entry.usage?.cost?.total;
+    } else if (entry.type === "message") {
+      const message = entry.message;
+      if (message.role === "assistant" || message.role === "toolResult") {
+        cost = message.usage?.cost?.total;
       }
+    }
+    if (typeof cost === "number" && Number.isFinite(cost)) {
+      total += cost;
     }
   }
   return total;
@@ -87,7 +93,7 @@ function isBorder(line: string): boolean {
   return /^─+$/.test(plain) || /^─*\s*[↑↓]\s+\d+\s+more\s*─*$/.test(plain);
 }
 
-function bottomBorderIndex(lines: string[]): number {
+function bottomBorderIndex(lines: readonly string[]): number {
   for (let index = lines.length - 1; index > 0; index--) {
     if (isBorder(lines[index] ?? "")) return index;
   }
@@ -122,6 +128,12 @@ function alignStatus(left: string, right: string, width: number): string {
 class StatusEditor extends CustomEditor {
   private readonly ctx: ExtensionContext;
   private readonly getGitBranch: () => string | null;
+  private costCache?: {
+    sessionId: string;
+    leafId: string | null;
+    entryCount: number;
+    cost: number;
+  };
 
   constructor(
     tui: TUI,
@@ -133,6 +145,24 @@ class StatusEditor extends CustomEditor {
     super(tui, editorTheme, keybindings, { paddingX: 1 });
     this.ctx = ctx;
     this.getGitBranch = getGitBranch;
+  }
+
+  private getBranchCost(): number {
+    const sessionManager = this.ctx.sessionManager;
+    const sessionId = sessionManager.getSessionId();
+    const leafId = sessionManager.getLeafId();
+    const entryCount = sessionManager.getEntries().length;
+    if (
+      this.costCache &&
+      this.costCache.sessionId === sessionId &&
+      this.costCache.leafId === leafId &&
+      this.costCache.entryCount === entryCount
+    ) {
+      return this.costCache.cost;
+    }
+    const cost = computeBranchCost(sessionManager.getBranch());
+    this.costCache = { sessionId, leafId, entryCount, cost };
+    return cost;
   }
 
   override setPaddingX(_padding: number): void {
@@ -149,7 +179,7 @@ class StatusEditor extends CustomEditor {
     const context = formatContextUsage(usage);
     const contextForeground = contextUsageTone(usage);
 
-    const cost = computeBranchCost(this.ctx.sessionManager.getBranch());
+    const cost = this.getBranchCost();
     const delimiter = " ";
     const modelLabel = theme.fg(
       "text",
@@ -210,9 +240,9 @@ class StatusEditor extends CustomEditor {
 }
 
 export default function (pi: ExtensionAPI) {
-  pi.registerMarkdownTransformer((markdown, { messageType }) =>
-    messageType === "user" ? ` ${markdown}` : markdown,
-  );
+  pi.registerMarkdownTransformer((markdown) => ` ${markdown}`, {
+    messageTypes: ["user"],
+  });
 
   pi.on("session_start", (_event, ctx) => {
     if (ctx.mode !== "tui") return;

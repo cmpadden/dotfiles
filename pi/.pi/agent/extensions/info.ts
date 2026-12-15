@@ -8,11 +8,28 @@ type PackageManifest = {
   pi?: { extensions?: string[] };
 };
 
+type PackageEntry = string | { source: string; autoload?: boolean; extensions?: string[] };
+
 type Settings = {
-  packages?: string[];
+  packages?: PackageEntry[];
+  extensions?: string[];
 };
 
-const agentDirectory = join(homedir(), ".pi", "agent");
+function resolveAgentDirectory(): string {
+  const configured = process.env.PI_CODING_AGENT_DIR?.trim();
+  if (!configured) return join(homedir(), ".pi", "agent");
+  if (configured === "~") return homedir();
+  if (configured.startsWith("~/")) return join(homedir(), configured.slice(2));
+  return resolve(configured);
+}
+
+const agentDirectory = resolveAgentDirectory();
+
+function displayPath(path: string): string {
+  const home = homedir();
+  if (path === home) return "~";
+  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+}
 
 function readJson<T>(path: string): T | undefined {
   try {
@@ -24,15 +41,15 @@ function readJson<T>(path: string): T | undefined {
 
 function files(directory: string, suffix: string): string[] {
   if (!existsSync(directory)) return [];
-  return readdirSync(directory)
-    .filter((entry) => entry.endsWith(suffix))
-    .map((entry) => join(directory, entry));
+  return readdirSync(directory, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(suffix))
+    .map((entry) => join(directory, entry.name));
 }
 
 function contextFiles(cwd: string): string[] {
   const paths: string[] = [];
   const global = join(agentDirectory, "AGENTS.md");
-  if (existsSync(global)) paths.push("~/.pi/agent/AGENTS.md");
+  if (existsSync(global)) paths.push(displayPath(global));
 
   for (let directory = resolve(cwd); ; directory = resolve(directory, "..")) {
     for (const name of ["AGENTS.md", "CLAUDE.md"]) {
@@ -46,10 +63,42 @@ function contextFiles(cwd: string): string[] {
 }
 
 function extensionNames(): string[] {
-  const names = files(join(agentDirectory, "extensions"), ".ts").map((path) => basename(path));
   const settings = readJson<Settings>(join(agentDirectory, "settings.json"));
+  const excluded = new Set(
+    (settings?.extensions ?? [])
+      .filter((entry) => entry.startsWith("-"))
+      .map((entry) => resolve(agentDirectory, entry.slice(1))),
+  );
 
-  for (const source of settings?.packages ?? []) {
+  const names: string[] = [];
+  const extensionsDir = join(agentDirectory, "extensions");
+  if (existsSync(extensionsDir)) {
+    for (const entry of readdirSync(extensionsDir, { withFileTypes: true })) {
+      const fullPath = join(extensionsDir, entry.name);
+      if (entry.isFile() && entry.name.endsWith(".ts")) {
+        if (!excluded.has(resolve(fullPath))) names.push(entry.name);
+        continue;
+      }
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      const manifest = readJson<PackageManifest>(join(fullPath, "package.json"));
+      if (manifest?.pi?.extensions?.length) {
+        for (const ext of manifest.pi.extensions) {
+          const resolved = resolve(fullPath, ext);
+          if (!excluded.has(resolved)) {
+            names.push(`${entry.name}/${ext.replace(/^\.\//, "")}`);
+          }
+        }
+      } else {
+        const indexTs = join(fullPath, "index.ts");
+        if (existsSync(indexTs) && !excluded.has(resolve(indexTs))) {
+          names.push(`${entry.name}/index.ts`);
+        }
+      }
+    }
+  }
+
+  for (const pkg of settings?.packages ?? []) {
+    const source = typeof pkg === "string" ? pkg : pkg.source;
     const packageDirectory = source.startsWith("npm:")
       ? join(agentDirectory, "npm", "node_modules", source.slice(4))
       : resolve(agentDirectory, source);
@@ -58,6 +107,7 @@ function extensionNames(): string[] {
 
     for (const extension of manifest.pi?.extensions ?? []) {
       const name = extension.replace(/^\.\//, "");
+      if (excluded.has(resolve(packageDirectory, extension))) continue;
       names.push(source.startsWith("npm:") ? `${manifest.name}:${basename(name)}` : `${manifest.name}/${name}`);
     }
   }
@@ -76,14 +126,19 @@ export default function (pi: ExtensionAPI) {
   pi.registerCommand("info", {
     description: "Show loaded Pi resources",
     handler: async (_args, ctx) => {
-      const prompts = pi
-        .getCommands()
+      const commands = pi.getCommands();
+      const prompts = commands
         .filter((command) => command.source === "prompt")
+        .map((command) => `/${command.name}`)
+        .sort();
+      const skills = commands
+        .filter((command) => command.source === "skill")
         .map((command) => `/${command.name}`)
         .sort();
       const resources: Array<[string, string[]]> = [
         ["Context", contextFiles(ctx.cwd)],
         ["Prompts", prompts],
+        ["Skills", skills],
         ["Extensions", extensionNames()],
         ["Themes", themeNames()],
       ];

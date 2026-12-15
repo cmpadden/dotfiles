@@ -1,6 +1,7 @@
 {
-  "$schema": "https://raw.githubusercontent.com/earendil-works/pi/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
+  "$schema": "https://pi.dev/schemas/theme.schema.json",
   "name": "zenbones-dark",
+  "appearance": "dark",
   "vars": {
     "background": "#1c1917",
     "foreground": "#b4bdc3",

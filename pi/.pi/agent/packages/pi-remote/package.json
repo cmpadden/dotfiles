@@ -26,6 +26,8 @@
     "yaml": "^2.9.0"
   },
   "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.9.1",
+    "@earendil-works/pi-tui": "1.9.1",
     "@types/qrcode-terminal": "^0.12.2",
     "typescript": "^5.9.3"
   },

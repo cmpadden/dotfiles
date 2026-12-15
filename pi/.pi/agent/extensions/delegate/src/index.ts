@@ -100,7 +100,6 @@ async function toToolResult(details: DelegateDetails) {
   return {
     content: [{ type: "text" as const, text: text || "(no output)" }],
     details,
-    usage: details.usage,
     isError: failed,
   };
 }
@@ -221,7 +220,17 @@ export default function (pi: ExtensionAPI) {
 
       active.set(controller, run);
       try {
-        return await toToolResult(await run);
+        const details = await run;
+        if (details.usage.totalTokens > 0 || details.usage.cost.total > 0) {
+          pi.appendUsage({
+            kind: "delegate",
+            provider,
+            model,
+            usage: details.usage,
+            note: params.label?.trim() || undefined,
+          });
+        }
+        return await toToolResult(details);
       } finally {
         active.delete(controller);
       }

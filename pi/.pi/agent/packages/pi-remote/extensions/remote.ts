@@ -415,7 +415,7 @@ export default function remoteExtension(pi: ExtensionAPI) {
         else tui.requestRender();
       },
       invalidate: () => {},
-    }));
+    }), { blocked: { kind: "auth", message: "Connect ngrok" } });
     if (!continueSetup) return undefined;
 
     const opener = process.platform === "darwin" ? ["open", [NGROK_AUTHTOKEN_URL]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", NGROK_AUTHTOKEN_URL]] : ["xdg-open", [NGROK_AUTHTOKEN_URL]];
@@ -424,10 +424,14 @@ export default function remoteExtension(pi: ExtensionAPI) {
 
     const token = await ctx.ui.custom<string | undefined>((tui, theme, keybindings, done) =>
       new SecretPrompt(theme as SecretPromptTheme, keybindings, done, () => tui.requestRender()),
-    );
+    { blocked: { kind: "auth", message: "Paste ngrok authtoken" } });
     if (!token) return undefined;
 
-    const persistence = await ctx.ui.select("Use ngrok authtoken", ["Save to ngrok config", "Use once", "Cancel"]);
+    const persistence = await ctx.ui.select(
+      "Use ngrok authtoken",
+      ["Save to ngrok config", "Use once", "Cancel"],
+      { blockedKind: "auth" },
+    );
     if (!persistence || persistence === "Cancel") return undefined;
     if (persistence === "Save to ngrok config") {
       const path = await saveNgrokAuthtoken(token);

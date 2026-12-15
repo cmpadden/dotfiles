@@ -1,7 +1,8 @@
 {
-  "lastChangelogVersion": "1.3.0",
+  "$schema": "https://pi.dev/schemas/settings.schema.json",
+  "lastChangelogVersion": "1.9.1",
   "defaultProvider": "vercel-ai-gateway",
-  "defaultModel": "openai/gpt-6.1-sol",
+  "defaultModel": "google/gemini-4-neon",
   "packages": [
     "npm:pi-diff-review",
     "./packages/pi-minimal-prompt",
@@ -18,9 +19,16 @@
   "outputPad": 0,
   "autocompleteMaxVisible": 3,
   "quietStartup": true,
+  "collapseChangelog": true,
+  "notices": {
+    "cacheMisses": true,
+    "cacheWarming": true,
+    "compactionCosts": true,
+    "reasoningDrops": true
+  },
   "tuiMode": "regular",
   "pi-delegate": {
     "display": "tmux",
-    "model": "vercel-ai-gateway/openai/gpt-6.1-sol"
+    "model": "vercel-ai-gateway/openai/gpt-6.2-sol"
   }
 }

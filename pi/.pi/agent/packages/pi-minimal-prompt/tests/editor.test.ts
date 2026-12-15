@@ -42,16 +42,19 @@ describe("contextUsageTone", () => {
 });
 
 describe("computeBranchCost", () => {
-  it("sums both assistant turns and toolResult usage (e.g. delegate children)", () => {
+  it("sums assistant, toolResult, usage, compaction, and branch_summary costs", () => {
     const entries = [
       { type: "message", message: { role: "user", content: "hi" } },
       { type: "message", message: { role: "assistant", usage: { cost: { total: 0.12 } } } },
       { type: "message", message: { role: "toolResult", toolName: "bash", content: [] } },
       { type: "message", message: { role: "toolResult", toolName: "delegate", usage: { cost: { total: 0.45 } } } },
+      { type: "usage", kind: "cache_warm", provider: "anthropic", model: "claude", usage: { cost: { total: 0.03 } } },
+      { type: "usage", kind: "delegate", provider: "openai", model: "gpt-6.2-sol", usage: { cost: { total: 0.25 } } },
       { type: "message", message: { role: "assistant", usage: { cost: { total: 0.08 } } } },
-      { type: "compaction", summary: "ok" },
+      { type: "compaction", summary: "ok", usage: { cost: { total: 0.04 } } },
+      { type: "branch_summary", summary: "left", usage: { cost: { total: 0.02 } } },
     ] as unknown as SessionEntry[];
 
-    assert.ok(Math.abs(computeBranchCost(entries) - 0.65) < 1e-9);
+    assert.ok(Math.abs(computeBranchCost(entries) - 0.99) < 1e-9);
   });
 });
