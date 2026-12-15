@@ -1,4 +1,6 @@
 {
+  "$schema": "https://pi.dev/schemas/keybindings.schema.json",
   "app.model.select": "ctrl+x",
+  "app.message.copy": "ctrl+shift+x",
   "app.tree.filter.labeledOnly": "ctrl+shift+l"
 }

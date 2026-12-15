@@ -209,3 +209,36 @@ test("cancellation reaches ordinary descendants, not just the Pi process", { ski
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("accumulates optional usage splits and tracks totalFromProvider across turns", async () => {
+  const first = {
+    type: "message_end",
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text: "Step 1" }],
+      stopReason: "toolUse",
+      usage: {
+        input: 10, output: 5, cacheRead: 0, cacheWrite: 2, cacheWrite1h: 2, reasoning: 4, totalTokens: 17,
+        cost: { input: 0.01, output: 0.02, cacheRead: 0, cacheWrite: 0.005, total: 0.035, totalFromProvider: true },
+      },
+    },
+  };
+  const second = {
+    type: "message_end",
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text: "Done" }],
+      stopReason: "stop",
+      usage: {
+        input: 20, output: 10, cacheRead: 5, cacheWrite: 0, reasoning: 6, imageOutput: 1, totalTokens: 35,
+        cost: { input: 0.02, output: 0.04, cacheRead: 0.001, cacheWrite: 0, total: 0.061, totalFromProvider: false },
+      },
+    },
+  };
+  const result = await runDelegate(options, undefined, undefined, invocation(emit(first) + emit(second)));
+  assert.equal(result.status, "completed");
+  assert.equal(result.usage.reasoning, 10);
+  assert.equal(result.usage.cacheWrite1h, 2);
+  assert.equal(result.usage.imageOutput, 1);
+  assert.equal(result.usage.cost.totalFromProvider, false);
+});

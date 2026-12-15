@@ -1217,7 +1217,7 @@ export default function (pi: ExtensionAPI) {
     syncWorkingMessage(ctx);
   });
 
-  pi.on("agent_end", (_event, ctx) => {
+  pi.on("agent_settled", (_event, ctx) => {
     tracker.closeActiveRun();
     clearWorkingMessage(ctx);
   });

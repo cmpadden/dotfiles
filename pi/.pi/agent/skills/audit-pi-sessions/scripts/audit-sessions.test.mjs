@@ -255,6 +255,85 @@ describe("analyzeSessionLines & aggregateSessions", () => {
     assert.ok(md.includes("Duplicate instructions loaded in same session"));
   });
 
+  it("attributes pi.appendUsage(kind=delegate) entries without double-counting details.usage", () => {
+    const t0 = Date.parse("2026-12-10T10:00:00Z");
+    const childUsage = {
+      input: 1000,
+      output: 400,
+      cacheRead: 5000,
+      cacheWrite: 0,
+      totalTokens: 6400,
+      cost: { input: 0.01, output: 0.02, cacheRead: 0.01, cacheWrite: 0, total: 0.04 },
+    };
+    const lines = makeSessionLines([
+      { type: "session", version: 3, id: "sess-usage", timestamp: new Date(t0).toISOString(), cwd: "/Users/dev/src/demo" },
+      { type: "message", id: "u1", parentId: null, timestamp: new Date(t0).toISOString(), message: { role: "user", content: "delegate", timestamp: t0 } },
+      {
+        type: "message",
+        id: "a1",
+        parentId: "u1",
+        timestamp: new Date(t0 + 1000).toISOString(),
+        message: {
+          role: "assistant",
+          model: "test/parent",
+          usage: { input: 500, output: 50, cacheRead: 0, cacheWrite: 0, totalTokens: 550, cost: { total: 0.01 } },
+          content: [{ type: "toolCall", id: "tc1", name: "delegate", arguments: { task: "subtask", label: "Subtask" } }],
+          timestamp: t0 + 1000,
+        },
+      },
+      {
+        type: "usage",
+        id: "ug1",
+        parentId: "a1",
+        timestamp: new Date(t0 + 5000).toISOString(),
+        kind: "delegate",
+        provider: "vercel-ai-gateway",
+        model: "openai/gpt-6.2-sol",
+        note: "Subtask",
+        usage: childUsage,
+      },
+      {
+        type: "usage",
+        id: "ug2",
+        parentId: "ug1",
+        timestamp: new Date(t0 + 6000).toISOString(),
+        kind: "cache_warm",
+        provider: "vercel-ai-gateway",
+        model: "google/gemini-4-neon",
+        usage: { input: 0, output: 0, cacheRead: 10000, cacheWrite: 0, totalTokens: 10000, cost: { total: 0.005 } },
+      },
+      {
+        type: "message",
+        id: "tr1",
+        parentId: "ug2",
+        timestamp: new Date(t0 + 7000).toISOString(),
+        message: {
+          role: "toolResult",
+          toolCallId: "tc1",
+          toolName: "delegate",
+          isError: false,
+          durationMs: 6000,
+          content: [{ type: "text", text: "done" }],
+          details: { model: "vercel-ai-gateway/openai/gpt-6.2-sol", turns: 3, usage: childUsage },
+          timestamp: t0 + 7000,
+        },
+      },
+    ]);
+
+    const sess = analyzeSessionLines(lines, { fileName: "usage-entry.jsonl" });
+    assert.ok(Math.abs(sess.parentCost - 0.01) < 1e-9);
+    assert.ok(Math.abs(sess.delegateCost - 0.04) < 1e-9);
+    assert.ok(Math.abs(sess.auxCost - 0.005) < 1e-9);
+    assert.equal(sess.delegateStats.calls, 1);
+    assert.equal(sess.delegateStats.turns, 3);
+    assert.equal(sess.delegateStats.tokens.total, 6400);
+    const modelRec = sess.delegateStats.byModel.get("vercel-ai-gateway/openai/gpt-6.2-sol");
+    assert.ok(modelRec);
+    assert.equal(modelRec.calls, 1);
+    assert.equal(modelRec.turns, 3);
+    assert.ok(Math.abs(modelRec.cost - 0.04) < 1e-9);
+  });
+
   it("runs CLI cleanly when invoked through a symlinked path", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "audit-pi-test-"));
     try {

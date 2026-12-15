@@ -582,6 +582,9 @@ export function analyzeSessionLines(lines, meta = {}) {
   // Track current system sections across patches
   const currentSections = new Map();
   let seenFirstSystem = false;
+  const hasDelegateUsageEntries = entries.some(
+    (e) => e.type === "usage" && e.kind === "delegate",
+  );
 
   // Track branch-local state by entry id for accurate cache-miss attribution & streaks
   const branchStateById = new Map();
@@ -643,10 +646,39 @@ export function analyzeSessionLines(lines, meta = {}) {
 
     if (entry.type === "usage") {
       const c = safeCost(entry.usage);
-      result.auxCost += c;
-      result.auxStats.count++;
-      result.auxStats.cost += c;
-      result.auxStats.tokens += safeNum(entry.usage?.totalTokens);
+      if (entry.kind === "delegate") {
+        result.delegateCost += c;
+        result.delegateStats.cost += c;
+        result.delegateStats.tokens.input += safeNum(entry.usage?.input);
+        result.delegateStats.tokens.output += safeNum(entry.usage?.output);
+        result.delegateStats.tokens.cacheRead += safeNum(entry.usage?.cacheRead);
+        result.delegateStats.tokens.cacheWrite += safeNum(entry.usage?.cacheWrite);
+        result.delegateStats.tokens.total += safeNum(entry.usage?.totalTokens);
+
+        const childModel =
+          entry.provider && entry.model
+            ? `${entry.provider}/${entry.model}`
+            : entry.model || "(unknown)";
+        const cmRec = getOrInit(result.delegateStats.byModel, childModel, () => ({
+          calls: 0,
+          turns: 0,
+          cost: 0,
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+        }));
+        cmRec.cost += c;
+        cmRec.input += safeNum(entry.usage?.input);
+        cmRec.output += safeNum(entry.usage?.output);
+        cmRec.cacheRead += safeNum(entry.usage?.cacheRead);
+        cmRec.cacheWrite += safeNum(entry.usage?.cacheWrite);
+      } else {
+        result.auxCost += c;
+        result.auxStats.count++;
+        result.auxStats.cost += c;
+        result.auxStats.tokens += safeNum(entry.usage?.totalTokens);
+      }
       if (entry.id) branchStateById.set(entry.id, state);
       continue;
     }
@@ -1011,20 +1043,56 @@ export function analyzeSessionLines(lines, meta = {}) {
         state.lastEventKind = "tool";
       }
 
-      // Tool-attributed model usage (e.g., delegate child runs)
-      const toolUsage = msg.usage || msg.details?.usage;
-      if (toolUsage && typeof toolUsage === "object") {
-        const c = safeCost(toolUsage);
+      // Tool-attributed model usage (e.g., delegate child runs).
+      // New delegate runs record usage via `pi.appendUsage({ kind: "delegate" })`
+      // while keeping `details.usage` for display; avoid double-counting.
+      const legacyToolUsage =
+        msg.usage || (!hasDelegateUsageEntries ? msg.details?.usage : null);
+      if (tName === "delegate" && (hasDelegateUsageEntries || legacyToolUsage)) {
+        result.delegateStats.calls++;
+        if (isError) result.delegateStats.errors++;
+        result.delegateStats.turns += safeNum(msg.details?.turns);
+
+        const childModel = msg.details?.model || "(unknown)";
+        const cmRec = getOrInit(result.delegateStats.byModel, childModel, () => ({
+          calls: 0,
+          turns: 0,
+          cost: 0,
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+        }));
+        cmRec.calls++;
+        cmRec.turns += safeNum(msg.details?.turns);
+
+        if (legacyToolUsage && typeof legacyToolUsage === "object") {
+          const c = safeCost(legacyToolUsage);
+          result.delegateCost += c;
+          result.delegateStats.cost += c;
+          result.delegateStats.tokens.input += safeNum(legacyToolUsage.input);
+          result.delegateStats.tokens.output += safeNum(legacyToolUsage.output);
+          result.delegateStats.tokens.cacheRead += safeNum(legacyToolUsage.cacheRead);
+          result.delegateStats.tokens.cacheWrite += safeNum(legacyToolUsage.cacheWrite);
+          result.delegateStats.tokens.total += safeNum(legacyToolUsage.totalTokens);
+          cmRec.cost += c;
+          cmRec.input += safeNum(legacyToolUsage.input);
+          cmRec.output += safeNum(legacyToolUsage.output);
+          cmRec.cacheRead += safeNum(legacyToolUsage.cacheRead);
+          cmRec.cacheWrite += safeNum(legacyToolUsage.cacheWrite);
+        }
+      } else if (legacyToolUsage && typeof legacyToolUsage === "object") {
+        const c = safeCost(legacyToolUsage);
         result.delegateCost += c;
         result.delegateStats.calls++;
         if (isError) result.delegateStats.errors++;
         result.delegateStats.cost += c;
         result.delegateStats.turns += safeNum(msg.details?.turns);
-        result.delegateStats.tokens.input += safeNum(toolUsage.input);
-        result.delegateStats.tokens.output += safeNum(toolUsage.output);
-        result.delegateStats.tokens.cacheRead += safeNum(toolUsage.cacheRead);
-        result.delegateStats.tokens.cacheWrite += safeNum(toolUsage.cacheWrite);
-        result.delegateStats.tokens.total += safeNum(toolUsage.totalTokens);
+        result.delegateStats.tokens.input += safeNum(legacyToolUsage.input);
+        result.delegateStats.tokens.output += safeNum(legacyToolUsage.output);
+        result.delegateStats.tokens.cacheRead += safeNum(legacyToolUsage.cacheRead);
+        result.delegateStats.tokens.cacheWrite += safeNum(legacyToolUsage.cacheWrite);
+        result.delegateStats.tokens.total += safeNum(legacyToolUsage.totalTokens);
 
         const childModel = msg.details?.model || "(unknown)";
         const cmRec = getOrInit(result.delegateStats.byModel, childModel, () => ({
@@ -1039,10 +1107,10 @@ export function analyzeSessionLines(lines, meta = {}) {
         cmRec.calls++;
         cmRec.turns += safeNum(msg.details?.turns);
         cmRec.cost += c;
-        cmRec.input += safeNum(toolUsage.input);
-        cmRec.output += safeNum(toolUsage.output);
-        cmRec.cacheRead += safeNum(toolUsage.cacheRead);
-        cmRec.cacheWrite += safeNum(toolUsage.cacheWrite);
+        cmRec.input += safeNum(legacyToolUsage.input);
+        cmRec.output += safeNum(legacyToolUsage.output);
+        cmRec.cacheRead += safeNum(legacyToolUsage.cacheRead);
+        cmRec.cacheWrite += safeNum(legacyToolUsage.cacheWrite);
       }
 
       // Large tool output tracking (>= 20 KB)
