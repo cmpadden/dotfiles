@@ -43,5 +43,15 @@ Status redraws only read the cached result: no nested pane loops or lease
 arithmetic run inside tmux's format-expansion time budget. A missing or empty
 badge cannot remove the window index or name. No cache files or daemon are needed.
 
-Reload tmux with **prefix+r** after updating. Existing Pi sessions can keep running;
-the pane status protocol is unchanged.
+Reload tmux with **prefix+r** after updating. **prefix+w** switches between
+live panes. **prefix+P** searches saved Pi conversations and resumes the selected
+one in a new tmux window. The saved picker uses Bash, jq, and fzf; it shows the
+project, title, session ID, and last message time (`YYYY-MM-DD HH:MM` UTC).
+Press **Ctrl+/** to preview the full title, project path, and ID. The picker
+reads the default Pi session store or the configured
+`PI_CODING_AGENT_SESSION_DIR` / agent `sessionDir`.
+
+For changes to the picker, `tmux/.config/tmux/scripts/pi-sessions.sh` owns the
+fzf popup and tmux launch; `pi-sessions.jq` parses and renders the saved-session
+rows. Run `bash tmux/.config/tmux/tests/pi-sessions.sh` from the repo root for a
+fixture-based check without a tmux server or a running Pi.
