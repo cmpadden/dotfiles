@@ -70,8 +70,8 @@ Model IDs must include the provider: `vercel-ai-gateway/openai/gpt-6.1-sol`, not
 ## Display
 
 - `"tmux"`: read-only monitors stacked to Pi's right, balanced within one row; focus and unrelated panes stay unchanged.
-- `"hidden"`, omitted, or invalid: no monitors.
-- Missing tmux or insufficient space: warn and continue hidden.
+- `"hidden"`, omitted, or invalid: show status inline in Pi without extra panes.
+- If the tmux monitor can't open, Pi warns and shows status inline as usual.
 - Monitors close on completion/cancellation. Closing one manually does **not** cancel its child; cancel in Pi.
 - Ctrl+O expands parent tool rows for full details and output.
 

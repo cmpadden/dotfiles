@@ -101,14 +101,28 @@ test("only pi-delegate.display enables monitors; legacy environment is ignored a
           assert.equal(extension.commands.has("delegate-display"), false);
           const notices = [];
           ctx.hasUI = true;
-          ctx.ui = { notify: (text) => notices.push(text) };
+          ctx.ui = { notify: (text, level) => notices.push({ text, level }) };
           const oldPane = process.env.TMUX_PANE;
           process.env.TMUX_PANE = "";
           try {
-            const result = await tool.execute("test", { task: "Inspect", model: "test/vendor/model" }, undefined, undefined, ctx);
+            const args = { task: "Inspect", model: "test/vendor/model" };
+            const theme = { fg: (_color, text) => text, bold: (text) => text };
+            const context = { args, state: {}, expanded: false };
+            const header = tool.renderCall(args, theme, context);
+            const statuses = [];
+            const render = (update) => {
+              tool.renderResult(update, { expanded: false }, theme, context);
+              statuses.push(header.render(200)[0]);
+            };
+            const result = await tool.execute("test", args, undefined, render, ctx);
             assert.equal(result.isError, false);
-            assert.equal(result.details.status, "completed");
-            assert.equal(notices.some((text) => text.includes("continuing hidden")), config?.display === "tmux");
+            render(result);
+            assert.match(statuses[0], /^delegate model · queued /);
+            assert.ok(statuses.some((text) => text.startsWith("delegate model · running ")));
+            assert.match(statuses.at(-1), /^delegate model · completed /);
+            assert.deepEqual(notices, config?.display === "tmux"
+              ? [{ text: "Delegate tmux monitor unavailable; showing status inline.", level: "warning" }]
+              : []);
           } finally {
             if (oldPane === undefined) delete process.env.TMUX_PANE;
             else process.env.TMUX_PANE = oldPane;

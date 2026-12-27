@@ -206,7 +206,7 @@ export default function (pi: ExtensionAPI) {
             try {
               monitor = await openMonitor(params.label || params.task, queued);
             } catch {
-              if (ctx.hasUI) ctx.ui.notify("Delegate tmux monitor unavailable; continuing hidden.", "warning");
+              if (ctx.hasUI) ctx.ui.notify("Delegate tmux monitor unavailable; showing status inline.", "warning");
             }
           }
           return await runDelegate(options, childSignal, (details) => {
