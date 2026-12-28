@@ -81,21 +81,12 @@ prompt_leading_padding() {
     [[ -z "$VIRTUAL_ENV" || -z "$DIRENV_DIR" ]] && printf ' '
 }
 
-# Match Pi's status line and Ghostty's system appearance (Catppuccin Latte / Dracula+).
-# macOS leaves AppleInterfaceStyle unset in light mode. Check once per prompt;
-# other platforms retain the dark palette without querying the terminal.
-prompt_refresh_theme() {
-    if [[ "$OSTYPE" == darwin* ]] && [[ "$(defaults read -g AppleInterfaceStyle 2>/dev/null)" != Dark ]]; then
-        _PROMPT_BG=$'\e[48;2;220;224;232m'       # Catppuccin Latte crust (#dce0e8)
-        _PROMPT_GIT_STYLE=$'\e[38;2;30;102;245m' # Catppuccin Latte blue (#1e66f5)
-    else
-        _PROMPT_BG=$'\e[48;2;40;40;50m'           # Dracula+ toolPending (#282832)
-        _PROMPT_GIT_STYLE=$'\e[38;2;164;255;255m' # Dracula+ brightCyan (#a4ffff)
-    fi
-}
-
-# Foreground colors still follow the terminal's current palette.
+# Use the terminal's theme palette so Ghostty can recolor an already-drawn
+# prompt without Bash querying macOS or redrawing it. Palette slot 0 is gray
+# in Catppuccin Latte and near-black in Dracula+.
+PROMPT_BG="\e[40m"   # ANSI background slot 0
 VENV_STYLE="\e[31m"  # red
+GIT_STYLE="\e[34m"   # blue
 PATH_STYLE="\e[39m"  # default foreground
 PROMPT_FG="\e[1;39m" # bold default foreground
 RESET="\e[0m"
@@ -106,17 +97,11 @@ if [ "$CONF_SHOW_HR" = true ]; then
     PROMPT_COMMAND='printf "\033[0;38;50;48;47%*s\033[0m\n" "${COLUMNS:-$(tput cols)}" "" | tr " " "─"'
 fi
 
-prompt_refresh_theme
-case ";${PROMPT_COMMAND:-};" in
-*";prompt_refresh_theme;"*) ;;
-*) PROMPT_COMMAND="prompt_refresh_theme${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;
-esac
-
-# Variables must be outside single quotes so their escape sequences expand while
-# the theme variables and command substitutions stay dynamic for every prompt.
-PS1='\[${_PROMPT_BG}'"${PATH_STYLE}"'\]$(prompt_leading_padding)'
+# Expand the style escapes now, but run the segment functions on each prompt.
+PS1='\['"${PROMPT_BG}${PATH_STYLE}"'\]$(prompt_leading_padding)'
 PS1+='\['"${VENV_STYLE}"'\]$(prompt_venv)'
-PS1+='\[${_PROMPT_GIT_STYLE}\]$(prompt_git_branch)'
+PS1+='\['"${GIT_STYLE}"'\]$(prompt_git_branch)'
+# Erase to the right edge while the strip background is still active.
 PS1+='\['"${PATH_STYLE}"'\]\w\[\e[K\]'
 PS1+='\['"${RESET}"'\]'
 PS1+='\n\['"${PROMPT_FG}"'\] λ \['"${RESET}"'\]'
