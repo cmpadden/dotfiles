@@ -59,9 +59,7 @@ check_and_source "$HOME/.bash/prompt"
 source_if_exists "$HOME/.bash/private"
 
 # Hook `direnv` into the shell (https://github.com/direnv/direnv)
-if command -v direnv &>/dev/null; then
-    eval "$(direnv hook bash)"
-fi
+check_and_source "$HOME/.bash/direnv"
 
 # https://wiki.archlinux.org/title/GnuPG#Invalid_IPC_response_and_Inappropriate_ioctl_for_device
 GPG_TTY=$(tty)

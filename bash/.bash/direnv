@@ -1,0 +1,40 @@
+# Cache only direnv's generated Bash hook, never its environment exports.
+# The installed hook still runs `direnv export bash` before each prompt.
+__dotfiles_load_direnv() {
+    local bin resolved cached_bin cached_target hook
+    local cache_dir=${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles
+    local cache=$cache_dir/direnv-bash-hook
+    bin=$(command -v direnv) || return 0
+
+    # Use Bash file tests on the hot path. Checking the resolved target also
+    # detects Homebrew's versioned symlink changing to a binary with an old mtime.
+    if [[ -f $cache && -O $cache && ! -L $cache ]] && {
+        IFS= read -r cached_bin && [[ $cached_bin == "$bin" ]] &&
+            IFS= read -r cached_target &&
+            [[ $bin -ef $cached_target && ! $bin -nt $cache && ! ${cached_target%/*} -nt $cache ]] &&
+            { IFS= read -r -d '' hook || [[ -n $hook ]]; }
+    } <"$cache"; then
+        eval "$hook"
+        return
+    fi
+
+    if [[ $bin == */* && -x $bin ]]; then
+        resolved=$(realpath "$bin" 2>/dev/null) || resolved=
+    fi
+    hook=$(direnv hook bash) || return
+    if [[ -n ${resolved:-} && -n $hook ]]; then
+        # Publish atomically: another pane must never read a partial hook.
+        (
+            umask 077
+            [[ -d $cache_dir ]] || mkdir -p -- "$cache_dir" || exit
+            tmp=$(mktemp "$cache_dir/.direnv-bash-hook.XXXXXX") || exit
+            trap 'rm -f -- "$tmp"' EXIT
+            printf '%s\n%s\n%s\n' "$bin" "$resolved" "$hook" >"$tmp" &&
+                mv -f -- "$tmp" "$cache" && trap - EXIT
+        ) 2>/dev/null || true
+    fi
+    eval "$hook"
+}
+
+__dotfiles_load_direnv
+unset -f __dotfiles_load_direnv
