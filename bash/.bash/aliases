@@ -63,8 +63,8 @@ fi
 alias tar-compress="tar -czvf"
 alias tar-extract="tar -xzvf"
 
-# source environment variables in `.env` filtering comments
-alias source-env='export $(grep -v ^# .env | xargs)'
+# For project .env files, use `dotenv` in .envrc (direnv), or
+# `uv run --env-file .env <command>` for a single command.
 
 if hash xdg-open 2>/dev/null; then
     alias open="xdg-open"
@@ -78,8 +78,20 @@ fi
 #                                              Docker                                              #
 ####################################################################################################
 
-alias docker-remove-images='docker rmi -f $(docker images -q)'
-alias docker-kill-all='docker kill $(docker ps -qa)'
+alias docker-remove-images='docker image prune'
+
+docker-kill-all() {
+    local running id
+    local -a ids=()
+    running=$(docker ps -q) || return
+    [ -n "$running" ] || return 0
+
+    while IFS= read -r id; do
+        ids+=("$id")
+    done <<< "$running"
+
+    docker kill "${ids[@]}"
+}
 
 ####################################################################################################
 #                                               Git                                                #
