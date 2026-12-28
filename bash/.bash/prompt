@@ -50,35 +50,26 @@
 #  - https://www.shellcheck.net/wiki/SC2025
 #  - https://en.wikipedia.org/wiki/Box-drawing_characters
 
-CONF_SHOW_HR=false
-
-# Gets current working Python virtual environemnt including direnv.
-#
-# Reference(s):
-#   https://github.com/direnv/direnv/wiki/Python#restoring-the-ps1
-#
+# Show the direnv-managed virtualenv name without starting Python. If there
+# isn't one, keep the first visible segment offset from the left edge.
 prompt_venv() {
-    if [[ -n "$VIRTUAL_ENV" && -n "$DIRENV_DIR" ]]; then
-        local version=$(python -V | awk '{print $2}')
-        local venv="$(basename "$VIRTUAL_ENV")"
-        printf "%s %s " "$venv" "$version"
+    if [[ -n ${VIRTUAL_ENV:-} && -n ${DIRENV_DIR:-} ]]; then
+        local venv=${VIRTUAL_ENV%/}
+        printf '%s ' "${venv##*/}"
+    else
+        printf ' '
     fi
 }
 
-# Gets current working Git branch.
-#
-# Reference(s):
-#   https://www.shellhacks.com/show-git-branch-terminal-command-prompt/
-#
+# Read HEAD directly instead of listing branches. Only a detached HEAD
+# (exit status 1) needs a second Git call; outside a repo Git exits 128.
 prompt_git_branch() {
-    if git rev-parse --git-dir >/dev/null 2>&1; then
-        printf "%s " "$(git branch 2>/dev/null | sed -e '/^[^*]/d' -e 's/* \(.*\)/\1/')"
+    local ref
+    if ref=$(git symbolic-ref --quiet HEAD 2>/dev/null); then
+        printf '%s ' "${ref#refs/heads/}"
+    elif [[ $? -eq 1 ]] && ref=$(git rev-parse --short HEAD 2>/dev/null); then
+        printf '(%s) ' "$ref"
     fi
-}
-
-# Keeps the first displayed prompt segment offset from the left edge.
-prompt_leading_padding() {
-    [[ -z "$VIRTUAL_ENV" || -z "$DIRENV_DIR" ]] && printf ' '
 }
 
 # Use the terminal's theme palette so Ghostty can recolor an already-drawn
@@ -91,15 +82,8 @@ PATH_STYLE="\e[39m"  # default foreground
 PROMPT_FG="\e[1;39m" # bold default foreground
 RESET="\e[0m"
 
-# ============================================================================
-
-if [ "$CONF_SHOW_HR" = true ]; then
-    PROMPT_COMMAND='printf "\033[0;38;50;48;47%*s\033[0m\n" "${COLUMNS:-$(tput cols)}" "" | tr " " "─"'
-fi
-
 # Expand the style escapes now, but run the segment functions on each prompt.
-PS1='\['"${PROMPT_BG}${PATH_STYLE}"'\]$(prompt_leading_padding)'
-PS1+='\['"${VENV_STYLE}"'\]$(prompt_venv)'
+PS1='\['"${PROMPT_BG}${VENV_STYLE}"'\]$(prompt_venv)'
 PS1+='\['"${GIT_STYLE}"'\]$(prompt_git_branch)'
 # Erase to the right edge while the strip background is still active.
 PS1+='\['"${PATH_STYLE}"'\]\w\[\e[K\]'
