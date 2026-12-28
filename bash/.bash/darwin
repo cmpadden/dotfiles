@@ -19,22 +19,27 @@ fi
 if [[ -n ${BREW_PREFIX:-} ]]; then
     export PATH="$BREW_PREFIX/bin:$PATH"
 
-    # gcloud bash completion
     if [[ -d "$BREW_PREFIX/Caskroom/google-cloud-sdk" ]]; then
         # shellcheck source=/dev/null
         source "$BREW_PREFIX/Caskroom/google-cloud-sdk/latest/google-cloud-sdk/path.bash.inc"
-        # shellcheck source=/dev/null
-        source "$BREW_PREFIX/Caskroom/google-cloud-sdk/latest/google-cloud-sdk/completion.bash.inc"
     fi
 fi
 
 # OSX 10.15 SILENCE BASH DEPRECATION MESSAGE
 export BASH_SILENCE_DEPRECATION_WARNING=1
 
-# Node.js via `fnm`
-if command -v fnm >/dev/null 2>&1; then
-    eval "$(fnm env --use-on-cd --version-file-strategy=recursive --shell bash)"
-fi
+# These integrations are only needed in the shell that presents a prompt.
+__dotfiles_darwin_interactive() {
+    if [[ -n ${BREW_PREFIX:-} && -d "$BREW_PREFIX/Caskroom/google-cloud-sdk" ]]; then
+        # shellcheck source=/dev/null
+        source "$BREW_PREFIX/Caskroom/google-cloud-sdk/latest/google-cloud-sdk/completion.bash.inc"
+    fi
+
+    # Node.js via `fnm`
+    if command -v fnm >/dev/null 2>&1; then
+        eval "$(fnm env --use-on-cd --version-file-strategy=recursive --shell bash)"
+    fi
+}
 
 # $ brew install openjdk@19
 #

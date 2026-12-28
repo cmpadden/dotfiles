@@ -29,9 +29,20 @@ source_if_exists() {
     source "$1"
 }
 
-# Load paths and platform setup before checking which tools are available.
+# Set up the environment tmux and its panes inherit, including Homebrew's PATH.
 check_and_source "$HOME/.bash/env"
 check_and_source "$HOME/.bash/darwin"
+
+# Attach before loading interactive integrations. If tmux detaches or fails,
+# continue startup here so the outer shell still gets its normal prompt.
+if [[ -z ${TMUX:-} && -z ${YAM_SESSION:-} && -z ${REX_BLOCK:-} ]] && command -v tmux &>/dev/null; then
+    tmux attach || tmux new-session
+fi
+
+if declare -F __dotfiles_darwin_interactive >/dev/null; then
+    __dotfiles_darwin_interactive
+    unset -f __dotfiles_darwin_interactive
+fi
 check_and_source "$HOME/.bash/shopt"
 check_and_source "$HOME/.bash/completion"
 check_and_source "$HOME/.bash/colors"
@@ -46,13 +57,6 @@ fi
 check_and_source "$HOME/.bash/bindings"
 check_and_source "$HOME/.bash/prompt"
 source_if_exists "$HOME/.bash/private"
-
-# Auto-attach to tmux unless this shell is already inside a multiplexer.
-if command -v tmux &>/dev/null; then
-    if [ -z "${TMUX:-}" ] && [ -z "${YAM_SESSION:-}" ] && [ -z "${REX_BLOCK:-}" ]; then
-        tmux attach || tmux new-session
-    fi
-fi
 
 # Hook `direnv` into the shell (https://github.com/direnv/direnv)
 if command -v direnv &>/dev/null; then
